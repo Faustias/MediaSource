@@ -172,6 +172,28 @@
     },
   };
 
+  const SERVICE_ICONS = {
+    'tiktok-scroller': 'icons/tiktok-scroller.png',
+    'youtube-pip': 'icons/youtube-pip.png',
+    'watch-together': 'icons/watch-together.png',
+    'listen-together': 'icons/listen-together.png',
+  };
+
+  function createServiceIconEl(appId, fallbackText, className = 'app-icon-img') {
+    const src = SERVICE_ICONS[appId];
+    if (src) {
+      const img = document.createElement('img');
+      img.className = className;
+      img.src = src;
+      img.alt = '';
+      img.draggable = false;
+      return img;
+    }
+    const span = document.createElement('span');
+    span.textContent = fallbackText || 'MS';
+    return span;
+  }
+
   let lang = localStorage.getItem('ms_lang') === 'ru' ? 'ru' : 'en';
   let hubState = null;
   let activeView = 'home';
@@ -297,6 +319,10 @@
       cb.disabled = app.status !== 'available' || app.installed;
       cb.checked = app.status === 'available' && !app.installed;
 
+      const wIco = document.createElement('div');
+      wIco.className = 'welcome-app-icon';
+      wIco.appendChild(createServiceIconEl(app.id, meta.icon, 'app-icon-img'));
+
       const info = document.createElement('div');
       const title = document.createElement('div');
       title.style.fontWeight = '700';
@@ -307,7 +333,7 @@
       desc.style.color = 'var(--text-secondary)';
       desc.textContent = meta.desc;
       info.append(title, desc);
-      left.append(cb, info);
+      left.append(cb, wIco, info);
 
       const pill = document.createElement('span');
       pill.className = 'pill ' + (app.installed ? 'ready' : (app.status === 'available' ? 'update' : 'soon'));
@@ -427,8 +453,8 @@
     const top = document.createElement('div');
     top.className = 'app-card-top';
     const ico = document.createElement('div');
-    ico.className = 'app-icon-box';
-    ico.textContent = meta.icon;
+    ico.className = 'app-icon-box' + (SERVICE_ICONS[app.id] ? ' has-img' : '');
+    ico.appendChild(createServiceIconEl(app.id, meta.icon, 'app-icon-img'));
     const badge = document.createElement('span');
     badge.className = 'pill ' + (app.updateAvailable ? 'update' : (app.installed ? 'ready' : (app.status === 'available' ? 'update' : 'soon')));
     badge.textContent = app.updateAvailable
@@ -569,8 +595,9 @@
       btn.style.setProperty('--tab-rgb', th.rgb);
       btn.setAttribute('aria-selected', tab.id === activeTabId ? 'true' : 'false');
 
-      const dot = document.createElement('span');
-      dot.className = 'tab-dot';
+      const icoEl = SERVICE_ICONS[tab.appId]
+        ? createServiceIconEl(tab.appId, '', 'tab-icon-img')
+        : (() => { const d = document.createElement('span'); d.className = 'tab-dot'; return d; })();
 
       const title = document.createElement('span');
       title.className = 'tab-title';
@@ -594,7 +621,7 @@
         }
       };
 
-      btn.append(dot, title, closeBtn);
+      btn.append(icoEl, title, closeBtn);
       el.openTabsList.appendChild(btn);
     }
   }
