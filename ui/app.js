@@ -25,6 +25,9 @@
       settingsTitle: 'Hub Settings & Environment',
       launchInHubLabel: 'Launch apps inside MediaSource (single window)',
       launchInHubSub: 'Open TikTok Scroller and other services directly inside this window instead of spawning separate windows.',
+      autoLaunchLabel: 'Auto-launch service on startup',
+      autoLaunchSub: 'Automatically open the chosen service immediately when MediaSource starts.',
+      autoLaunchNone: 'None (stay in Hub)',
       backToHub: '← Back to Hub',
       appsDirLabel: 'Portable Apps Folder',
       openFolder: 'Open Folder',
@@ -88,6 +91,9 @@
       settingsTitle: 'Настройки хаба и окружения',
       launchInHubLabel: 'Запускать приложения внутри MediaSource (в одном окне)',
       launchInHubSub: 'Открывает TikTok Scroller и будущие сервисы прямо внутри этого окна, не плодя лишние окна.',
+      autoLaunchLabel: 'Автозапуск сервиса при старте',
+      autoLaunchSub: 'Автоматически открывать выбранный сервис сразу при запуске MediaSource.',
+      autoLaunchNone: 'Не запускать (остаться в хабе)',
       backToHub: '← В лаунчер',
       appsDirLabel: 'Портативная папка приложений',
       openFolder: 'Открыть папку',
@@ -190,14 +196,6 @@
     root.setProperty('--wave-y', `${y}px`);
     root.setProperty('--wave-r', `${maxR}px`);
 
-    // Trigger smooth full-screen GPU radial color bloom from click coordinates (zero scaling pixelation)
-    const wash = document.getElementById('themePulseRing');
-    if (wash && changed) {
-      wash.classList.remove('animating');
-      void wash.offsetWidth;
-      wash.classList.add('animating');
-    }
-
     const commit = () => {
       applyThemeVars(appId);
       renderHero();
@@ -222,6 +220,7 @@
     embeddedAppName: document.getElementById('embeddedAppName'),
     embeddedAppFrame: document.getElementById('embeddedAppFrame'),
     launchInHubToggle: document.getElementById('launchInHubToggle'),
+    autoLaunchSelect: document.getElementById('autoLaunchSelect'),
     welcomeView: document.getElementById('welcomeView'),
     welcomeAppList: document.getElementById('welcomeAppList'),
     welcomeSkipBtn: document.getElementById('welcomeSkipBtn'),
@@ -508,6 +507,28 @@
     if (!hubState) return;
     el.hubVersionBadge.textContent = `v${hubState.hubVersion}`;
     if (el.launchInHubToggle) el.launchInHubToggle.checked = hubState.launchInHub !== false;
+    if (el.autoLaunchSelect) {
+      el.autoLaunchSelect.innerHTML = '';
+      const noneOpt = document.createElement('option');
+      noneOpt.value = '';
+      noneOpt.textContent = t('autoLaunchNone');
+      el.autoLaunchSelect.appendChild(noneOpt);
+      for (const app of (hubState.apps || [])) {
+        const opt = document.createElement('option');
+        opt.value = app.id;
+        if (app.installed) {
+          opt.textContent = app.name;
+        } else if (app.status === 'coming_soon') {
+          opt.textContent = `${app.name} (${t('badgeSoon')})`;
+          opt.disabled = true;
+        } else {
+          opt.textContent = `${app.name} (${t('notInstalled')})`;
+          opt.disabled = true;
+        }
+        el.autoLaunchSelect.appendChild(opt);
+      }
+      el.autoLaunchSelect.value = hubState.autoLaunchApp || '';
+    }
     el.appsDirPath.textContent = hubState.appsDir;
     el.prereqNodeStatus.textContent = hubState.prereqs?.nodeVersion
       ? `${t('foundInstalled')}: ${hubState.prereqs.nodeVersion}`
@@ -581,6 +602,16 @@
   el.launchInHubToggle?.addEventListener('change', async () => {
     try {
       hubState = await invoke('set_launch_in_hub', { enabled: el.launchInHubToggle.checked });
+      renderSettings();
+    } catch (err) {
+      showToast(String(err), 3500);
+    }
+  });
+
+  el.autoLaunchSelect?.addEventListener('change', async () => {
+    try {
+      const val = el.autoLaunchSelect.value || null;
+      hubState = await invoke('set_auto_launch_app', { appId: val });
       renderSettings();
     } catch (err) {
       showToast(String(err), 3500);
@@ -753,7 +784,20 @@
   invoke('get_hub_state')
     .then((st) => {
       hubState = st;
+      if (hubState.autoLaunchApp) {
+        const autoApp = (hubState.apps || []).find((a) => a.id === hubState.autoLaunchApp && a.installed);
+        if (autoApp) {
+          selectedAppId = autoApp.id;
+          applyThemeVars(selectedAppId);
+        }
+      }
       renderAll();
+      if (hubState.onboardingDone && hubState.autoLaunchApp) {
+        const autoApp = (hubState.apps || []).find((a) => a.id === hubState.autoLaunchApp && a.installed);
+        if (autoApp) {
+          handleLaunch(autoApp.id);
+        }
+      }
       invoke('check_all_updates')
         .then((fresh) => {
           hubState = fresh;

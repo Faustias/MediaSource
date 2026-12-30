@@ -142,6 +142,14 @@
 
           <div class="settings-row">
             <div>
+              <div class="settings-label" data-i18n="autoLaunchLabel">Auto-launch service on startup</div>
+              <div class="settings-sub" data-i18n="autoLaunchSub">Automatically open the chosen service immediately when MediaSource starts.</div>
+            </div>
+            <select class="settings-select" id="autoLaunchSelect"></select>
+          </div>
+
+          <div class="settings-row">
+            <div>
               <div class="settings-label" data-i18n="appsDirLabel">Portable Apps Folder</div>
               <div class="settings-sub" id="appsDirPath">-</div>
             </div>
@@ -190,9 +198,6 @@
       <div class="progress-fill" id="progressFill"></div>
     </div>
   </div>
-
-  <!-- Radial Theme Wave Pulse Ring -->
-  <div class="theme-pulse-ring" id="themePulseRing" aria-hidden="true"></div>
 
   <!-- Toast -->
   <div class="toast" id="toast" hidden></div>

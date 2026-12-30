@@ -27,25 +27,27 @@
   initial-value: 0%;
 }
 
-/* Silky soft-feathered radial theme fill from exact click coordinates (100% GPU vector, zero pixelation) */
+/* Clean soft-feathered radial theme replacement from click coordinates (no bright flash, zero pixelation) */
 ::view-transition-old(root) {
   animation: none;
+  mix-blend-mode: normal;
   z-index: 1;
 }
 
 ::view-transition-new(root) {
   z-index: 2;
+  mix-blend-mode: normal;
   -webkit-mask-image: radial-gradient(
     circle at var(--wave-x) var(--wave-y),
-    #000 calc(var(--wave-p) - 22%),
-    transparent calc(var(--wave-p) + 8%)
+    #000 calc(var(--wave-p) - 18%),
+    transparent calc(var(--wave-p) + 2%)
   );
   mask-image: radial-gradient(
     circle at var(--wave-x) var(--wave-y),
-    #000 calc(var(--wave-p) - 22%),
-    transparent calc(var(--wave-p) + 8%)
+    #000 calc(var(--wave-p) - 18%),
+    transparent calc(var(--wave-p) + 2%)
   );
-  animation: softThemeFill 0.92s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+  animation: softThemeFill 0.78s cubic-bezier(0.22, 1, 0.36, 1) forwards;
 }
 
 @keyframes softThemeFill {
@@ -53,39 +55,7 @@
     --wave-p: 0%;
   }
   100% {
-    --wave-p: 135%;
-  }
-}
-
-.theme-pulse-ring {
-  position: fixed;
-  inset: 0;
-  width: 100vw;
-  height: 100vh;
-  pointer-events: none;
-  z-index: 9999;
-  opacity: 0;
-  background: radial-gradient(
-    circle at var(--wave-x) var(--wave-y),
-    rgba(var(--accent-rgb), 0.22) 0%,
-    rgba(var(--accent-rgb), 0.08) 38%,
-    transparent 72%
-  );
-}
-
-.theme-pulse-ring.animating {
-  animation: softColorBloom 0.95s cubic-bezier(0.16, 1, 0.3, 1) forwards;
-}
-
-@keyframes softColorBloom {
-  0% {
-    opacity: 0;
-  }
-  28% {
-    opacity: 1;
-  }
-  100% {
-    opacity: 0;
+    --wave-p: 130%;
   }
 }
 
@@ -735,6 +705,32 @@ html, body {
   color: var(--text-secondary);
   margin-top: 2px;
   word-break: break-all;
+}
+
+.settings-select {
+  min-width: 210px;
+  padding: 7px 12px;
+  border-radius: 8px;
+  border: 1px solid var(--border-strong);
+  background: var(--bg-root);
+  color: var(--text-primary);
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+  outline: none;
+  transition: border-color 0.14s, background 0.14s;
+}
+
+.settings-select:hover,
+.settings-select:focus {
+  border-color: var(--accent);
+  background: var(--bg-surface-hover);
+}
+
+.settings-select option {
+  background: #12151f;
+  color: var(--text-primary);
 }
 
 /* Progress Footer */

@@ -28,6 +28,8 @@ struct HubConfig {
     #[serde(default = "default_true")]
     launch_in_hub: bool,
     #[serde(default)]
+    auto_launch_app: Option<String>,
+    #[serde(default)]
     hub_asset_updated_at: Option<String>,
 }
 
@@ -36,6 +38,7 @@ impl Default for HubConfig {
         Self {
             onboarding_done: false,
             launch_in_hub: true,
+            auto_launch_app: None,
             hub_asset_updated_at: None,
         }
     }
@@ -76,6 +79,7 @@ struct HubState {
     apps_dir: String,
     onboarding_done: bool,
     launch_in_hub: bool,
+    auto_launch_app: Option<String>,
     prereqs: PrereqStatus,
     apps: Vec<AppEntry>,
 }
@@ -411,6 +415,7 @@ fn build_hub_state(check_remote: bool) -> HubState {
         apps_dir: apps_dir().to_string_lossy().to_string(),
         onboarding_done: cfg.onboarding_done,
         launch_in_hub: cfg.launch_in_hub,
+        auto_launch_app: cfg.auto_launch_app,
         prereqs: check_prereqs(),
         apps: build_apps_catalog(check_remote),
     }
@@ -496,6 +501,14 @@ fn set_onboarding_done(done: bool) -> HubState {
 fn set_launch_in_hub(enabled: bool) -> HubState {
     let mut cfg = load_config();
     cfg.launch_in_hub = enabled;
+    save_config(&cfg);
+    build_hub_state(false)
+}
+
+#[tauri::command]
+fn set_auto_launch_app(app_id: Option<String>) -> HubState {
+    let mut cfg = load_config();
+    cfg.auto_launch_app = app_id.filter(|s| !s.trim().is_empty());
     save_config(&cfg);
     build_hub_state(false)
 }
@@ -807,6 +820,7 @@ fn main() {
             self_update_hub,
             set_onboarding_done,
             set_launch_in_hub,
+            set_auto_launch_app,
             install_or_update_app,
             launch_app,
             uninstall_app,
