@@ -347,9 +347,9 @@ html, body {
 }
 
 .pill.soon {
-  background: rgba(124, 92, 255, 0.16);
-  border-color: rgba(124, 92, 255, 0.45);
-  color: #b5a3ff;
+  background: rgba(var(--accent-rgb), 0.16);
+  border-color: rgba(var(--accent-rgb), 0.45);
+  color: color-mix(in srgb, var(--accent) 72%, #ffffff);
 }
 
 .hero-title {
@@ -489,6 +489,22 @@ html, body {
 .app-card:hover .app-icon-box {
   transform: scale(1.06);
   box-shadow: 0 6px 20px rgba(var(--card-rgb, 254, 44, 85), 0.55);
+}
+
+.app-card .btn-primary {
+  background: var(--card-accent, var(--accent));
+  box-shadow: 0 4px 14px rgba(var(--card-rgb, 254, 44, 85), 0.34);
+}
+
+.app-card .btn-primary:hover:not(:disabled) {
+  filter: brightness(1.12);
+  box-shadow: 0 6px 20px rgba(var(--card-rgb, 254, 44, 85), 0.52);
+}
+
+.app-card .pill.soon {
+  background: rgba(var(--card-rgb, 124, 92, 255), 0.16);
+  border-color: rgba(var(--card-rgb, 124, 92, 255), 0.45);
+  color: color-mix(in srgb, var(--card-accent, #7c5cff) 72%, #ffffff);
 }
 
 .app-card-title {
