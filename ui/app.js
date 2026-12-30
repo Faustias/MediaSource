@@ -22,6 +22,9 @@
       allServices: 'MediaSource Services',
       installedServices: 'Installed Services',
       settingsTitle: 'Hub Settings & Environment',
+      launchInHubLabel: 'Launch apps inside MediaSource (single window)',
+      launchInHubSub: 'Open TikTok Scroller and other services directly inside this window instead of spawning separate windows.',
+      backToHub: '← Back to Hub',
       appsDirLabel: 'Portable Apps Folder',
       openFolder: 'Open Folder',
       installUpdate: 'Install / Update',
@@ -77,6 +80,9 @@
       allServices: 'Сервисы MediaSource',
       installedServices: 'Установленные сервисы',
       settingsTitle: 'Настройки хаба и окружения',
+      launchInHubLabel: 'Запускать приложения внутри MediaSource (в одном окне)',
+      launchInHubSub: 'Открывает TikTok Scroller и будущие сервисы прямо внутри этого окна, не плодя лишние окна.',
+      backToHub: '← В лаунчер',
       appsDirLabel: 'Портативная папка приложений',
       openFolder: 'Открыть папку',
       installUpdate: 'Установить / Обновить',
@@ -130,6 +136,9 @@
 
   const el = {
     hubVersionBadge: document.getElementById('hubVersionBadge'),
+    embeddedBackBtn: document.getElementById('embeddedBackBtn'),
+    embeddedAppName: document.getElementById('embeddedAppName'),
+    launchInHubToggle: document.getElementById('launchInHubToggle'),
     welcomeView: document.getElementById('welcomeView'),
     welcomeAppList: document.getElementById('welcomeAppList'),
     welcomeSkipBtn: document.getElementById('welcomeSkipBtn'),
@@ -375,6 +384,7 @@
   function renderSettings() {
     if (!hubState) return;
     el.hubVersionBadge.textContent = `v${hubState.hubVersion}`;
+    if (el.launchInHubToggle) el.launchInHubToggle.checked = hubState.launchInHub !== false;
     el.appsDirPath.textContent = hubState.appsDir;
     el.prereqNodeStatus.textContent = hubState.prereqs?.nodeVersion
       ? `${t('foundInstalled')}: ${hubState.prereqs.nodeVersion}`
@@ -393,12 +403,37 @@
 
   async function handleLaunch(appId) {
     try {
-      const msg = await invoke('launch_app', { appId });
-      showToast(msg, 2200);
+      const res = await invoke('launch_app', { appId });
+      if (res && res.embedded && res.url) {
+        const appObj = hubState?.apps?.find((a) => a.id === appId);
+        await invoke('show_embedded_app', { url: res.url, topOffset: 38 });
+        if (el.embeddedBackBtn) el.embeddedBackBtn.hidden = false;
+        if (el.embeddedAppName) {
+          el.embeddedAppName.textContent = `/ ${appObj?.name || appId}`;
+          el.embeddedAppName.hidden = false;
+        }
+        return;
+      }
+      showToast(res?.message || String(res), 2200);
     } catch (err) {
       showToast(String(err), 4000);
     }
   }
+
+  el.embeddedBackBtn?.addEventListener('click', async () => {
+    await invoke('hide_embedded_app').catch(() => {});
+    el.embeddedBackBtn.hidden = true;
+    if (el.embeddedAppName) el.embeddedAppName.hidden = true;
+  });
+
+  el.launchInHubToggle?.addEventListener('change', async () => {
+    try {
+      hubState = await invoke('set_launch_in_hub', { enabled: el.launchInHubToggle.checked });
+      renderSettings();
+    } catch (err) {
+      showToast(String(err), 3500);
+    }
+  });
 
   async function handleInstallOrUpdate(appId) {
     el.progressFooter.hidden = false;
@@ -428,8 +463,8 @@
 
   // Titlebar drag & controls
   for (const d of [document.getElementById('tbDragLeft'), document.getElementById('tbDragSpacer')]) {
-    d?.addEventListener('mousedown', (e) => { if (e.button === 0) invoke('win_drag').catch(() => {}); });
-    d?.addEventListener('dblclick', () => invoke('win_toggle_maximize').catch(() => {}));
+    d?.addEventListener('mousedown', (e) => { if (e.button === 0 && !e.target.closest('button')) invoke('win_drag').catch(() => {}); });
+    d?.addEventListener('dblclick', (e) => { if (!e.target.closest('button')) invoke('win_toggle_maximize').catch(() => {}); });
   }
   document.getElementById('winMinBtn')?.addEventListener('click', () => invoke('win_minimize').catch(() => {}));
   document.getElementById('winMaxBtn')?.addEventListener('click', () => invoke('win_toggle_maximize').catch(() => {}));

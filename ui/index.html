@@ -15,6 +15,8 @@
       <img class="tb-logo" src="logo.png" alt="MediaSource" width="18" height="18">
       <span class="tb-brand">MediaSource</span>
       <span class="tb-version" id="hubVersionBadge">v1.0.0</span>
+      <button type="button" class="tb-back-btn" id="embeddedBackBtn" hidden data-i18n="backToHub">← Back to Hub</button>
+      <span class="tb-active-app" id="embeddedAppName" hidden></span>
     </div>
     <div class="tb-drag-spacer" id="tbDragSpacer"></div>
     <div class="tb-right">
@@ -111,6 +113,16 @@
         <h2 class="settings-heading" data-i18n="settingsTitle">Hub Settings &amp; Environment</h2>
 
         <div class="settings-card">
+          <div class="settings-row">
+            <div>
+              <div class="settings-label" data-i18n="launchInHubLabel">Launch apps inside MediaSource (single window)</div>
+              <div class="settings-sub" data-i18n="launchInHubSub">Open TikTok Scroller and other services directly inside this window instead of spawning separate windows.</div>
+            </div>
+            <label class="switch-label">
+              <input type="checkbox" id="launchInHubToggle" checked>
+            </label>
+          </div>
+
           <div class="settings-row">
             <div>
               <div class="settings-label" data-i18n="appsDirLabel">Portable Apps Folder</div>

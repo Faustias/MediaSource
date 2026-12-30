@@ -4,7 +4,10 @@ use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use tauri::{AppHandle, Emitter, Manager, WebviewUrl, WebviewWindowBuilder};
+use std::sync::Mutex;
+use std::thread;
+use std::time::Duration;
+use tauri::{AppHandle, Emitter, Manager, WebviewUrl};
 
 #[cfg(windows)]
 use std::os::windows::process::CommandExt;
@@ -14,10 +17,31 @@ const CREATE_NO_WINDOW: u32 = 0x08000000;
 
 const HUB_VERSION: &str = "1.0.0";
 
-#[derive(Debug, Serialize, Deserialize, Default, Clone)]
+fn default_true() -> bool {
+    true
+}
+
+#[derive(Debug, Serialize, Deserialize, Clone)]
 #[serde(rename_all = "camelCase")]
 struct HubConfig {
+    #[serde(default)]
     onboarding_done: bool,
+    #[serde(default = "default_true")]
+    launch_in_hub: bool,
+}
+
+impl Default for HubConfig {
+    fn default() -> Self {
+        Self {
+            onboarding_done: false,
+            launch_in_hub: true,
+        }
+    }
+}
+
+struct EmbeddedState {
+    visible: Mutex<bool>,
+    top_offset: Mutex<f64>,
 }
 
 #[derive(Debug, Serialize, Clone)]
@@ -52,8 +76,17 @@ struct HubState {
     hub_root: String,
     apps_dir: String,
     onboarding_done: bool,
+    launch_in_hub: bool,
     prereqs: PrereqStatus,
     apps: Vec<AppEntry>,
+}
+
+#[derive(Debug, Serialize, Clone)]
+#[serde(rename_all = "camelCase")]
+struct LaunchResult {
+    embedded: bool,
+    url: Option<String>,
+    message: String,
 }
 
 #[derive(Debug, Serialize, Clone)]
@@ -304,6 +337,7 @@ fn build_hub_state(check_remote: bool) -> HubState {
         hub_root: hub_root_dir().to_string_lossy().to_string(),
         apps_dir: apps_dir().to_string_lossy().to_string(),
         onboarding_done: cfg.onboarding_done,
+        launch_in_hub: cfg.launch_in_hub,
         prereqs: check_prereqs(),
         apps: build_apps_catalog(check_remote),
     }
@@ -325,6 +359,40 @@ fn set_onboarding_done(done: bool) -> HubState {
     cfg.onboarding_done = done;
     save_config(&cfg);
     build_hub_state(false)
+}
+
+#[tauri::command]
+fn set_launch_in_hub(enabled: bool) -> HubState {
+    let mut cfg = load_config();
+    cfg.launch_in_hub = enabled;
+    save_config(&cfg);
+    build_hub_state(false)
+}
+
+fn ensure_tiktok_server_running(dir: &Path) -> Result<String, String> {
+    let health_url = "http://127.0.0.1:47832/api/health";
+    if ureq::get(health_url).timeout(Duration::from_millis(800)).call().is_ok() {
+        return Ok("http://127.0.0.1:47832".to_string());
+    }
+    let server_js = dir.join("server.js");
+    if !server_js.exists() {
+        return Err("server.js not found in TikTok Scroller folder.".to_string());
+    }
+    let mut cmd = Command::new("node");
+    cmd.arg(&server_js).current_dir(dir);
+    #[cfg(windows)]
+    {
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+    cmd.spawn().map_err(|e| format!("Failed to start Node.js server: {}", e))?;
+
+    for _ in 0..20 {
+        thread::sleep(Duration::from_millis(300));
+        if ureq::get(health_url).timeout(Duration::from_millis(600)).call().is_ok() {
+            return Ok("http://127.0.0.1:47832".to_string());
+        }
+    }
+    Err("TikTok Scroller server did not respond on port 47832.".to_string())
 }
 
 #[tauri::command]
@@ -400,12 +468,22 @@ fn install_or_update_app(app: AppHandle, app_id: String) -> Result<HubState, Str
 }
 
 #[tauri::command]
-fn launch_app(app_id: String) -> Result<String, String> {
+fn launch_app(app_id: String) -> Result<LaunchResult, String> {
     if app_id != "tiktok-scroller" {
         return Err("This module is not installed yet.".to_string());
     }
     let (dir, _) = locate_tiktok_scroller()
         .ok_or_else(|| "TikTok Scroller is not installed. Click Install first.".to_string())?;
+
+    let cfg = load_config();
+    if cfg.launch_in_hub {
+        let url = ensure_tiktok_server_running(&dir)?;
+        return Ok(LaunchResult {
+            embedded: true,
+            url: Some(url),
+            message: "Opened TikTok Scroller inside MediaSource".to_string(),
+        });
+    }
 
     let vbs = dir.join("TikTokScroller.vbs");
     let bat = dir.join("Start-TikTokScroller.bat");
@@ -418,7 +496,11 @@ fn launch_app(app_id: String) -> Result<String, String> {
             cmd.creation_flags(CREATE_NO_WINDOW);
         }
         cmd.spawn().map_err(|e| e.to_string())?;
-        return Ok("Launched TikTok Scroller".to_string());
+        return Ok(LaunchResult {
+            embedded: false,
+            url: None,
+            message: "Launched TikTok Scroller".to_string(),
+        });
     }
     if bat.exists() {
         let mut cmd = Command::new("cmd.exe");
@@ -428,10 +510,70 @@ fn launch_app(app_id: String) -> Result<String, String> {
             cmd.creation_flags(CREATE_NO_WINDOW);
         }
         cmd.spawn().map_err(|e| e.to_string())?;
-        return Ok("Launched TikTok Scroller".to_string());
+        return Ok(LaunchResult {
+            embedded: false,
+            url: None,
+            message: "Launched TikTok Scroller".to_string(),
+        });
     }
 
     Err("Launcher script not found in TikTok Scroller directory.".to_string())
+}
+
+#[tauri::command]
+fn show_embedded_app(
+    window: tauri::Window,
+    state: tauri::State<EmbeddedState>,
+    url: String,
+    top_offset: f64,
+) -> Result<(), String> {
+    let parsed: tauri::Url = url.parse().map_err(|e| format!("Invalid URL: {}", e))?;
+    let sf = window.scale_factor().unwrap_or(1.0).max(0.5);
+    let phys = window.inner_size().map_err(|e| e.to_string())?;
+    let log_w = (phys.width as f64) / sf;
+    let log_h = ((phys.height as f64) / sf - top_offset).max(200.0);
+
+    if let Ok(mut to) = state.top_offset.lock() {
+        *to = top_offset;
+    }
+    if let Ok(mut vis) = state.visible.lock() {
+        *vis = true;
+    }
+
+    if let Some(existing) = window.get_webview("embedded_app") {
+        let _ = existing.set_position(tauri::LogicalPosition::new(0.0, top_offset));
+        let _ = existing.set_size(tauri::LogicalSize::new(log_w, log_h));
+        let _ = existing.show();
+        return Ok(());
+    }
+
+    let mut builder = tauri::webview::WebviewBuilder::new("embedded_app", WebviewUrl::External(parsed));
+    if let Some((dir, _)) = locate_tiktok_scroller() {
+        let prof = dir.join("data").join("tauri-webview-profile");
+        let _ = fs::create_dir_all(&prof);
+        builder = builder.data_directory(prof);
+    }
+    let wv = window
+        .add_child(
+            builder,
+            tauri::LogicalPosition::new(0.0, top_offset),
+            tauri::LogicalSize::new(log_w, log_h),
+        )
+        .map_err(|e| e.to_string())?;
+    let _ = wv.show();
+    Ok(())
+}
+
+#[tauri::command]
+fn hide_embedded_app(window: tauri::Window, state: tauri::State<EmbeddedState>) -> Result<(), String> {
+    if let Ok(mut vis) = state.visible.lock() {
+        *vis = false;
+    }
+    if let Some(existing) = window.get_webview("embedded_app") {
+        let _ = existing.eval("document.querySelectorAll('video,audio').forEach(m=>{try{m.pause();}catch{}});");
+        let _ = existing.hide();
+    }
+    Ok(())
 }
 
 #[tauri::command]
@@ -491,17 +633,17 @@ fn install_prerequisite(tool: String) -> Result<HubState, String> {
 }
 
 #[tauri::command]
-fn win_drag(window: tauri::WebviewWindow) {
+fn win_drag(window: tauri::Window) {
     let _ = window.start_dragging();
 }
 
 #[tauri::command]
-fn win_minimize(window: tauri::WebviewWindow) {
+fn win_minimize(window: tauri::Window) {
     let _ = window.minimize();
 }
 
 #[tauri::command]
-fn win_toggle_maximize(window: tauri::WebviewWindow) {
+fn win_toggle_maximize(window: tauri::Window) {
     if window.is_maximized().unwrap_or(false) {
         let _ = window.unmaximize();
     } else {
@@ -510,19 +652,26 @@ fn win_toggle_maximize(window: tauri::WebviewWindow) {
 }
 
 #[tauri::command]
-fn win_close(window: tauri::WebviewWindow) {
+fn win_close(window: tauri::Window) {
     let _ = window.close();
     std::process::exit(0);
 }
 
 fn main() {
     tauri::Builder::default()
+        .manage(EmbeddedState {
+            visible: Mutex::new(false),
+            top_offset: Mutex::new(38.0),
+        })
         .invoke_handler(tauri::generate_handler![
             get_hub_state,
             check_all_updates,
             set_onboarding_done,
+            set_launch_in_hub,
             install_or_update_app,
             launch_app,
+            show_embedded_app,
+            hide_embedded_app,
             uninstall_app,
             open_app_folder,
             install_prerequisite,
@@ -532,15 +681,45 @@ fn main() {
             win_close,
         ])
         .setup(|app| {
-            let window = WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
+            let window = tauri::window::WindowBuilder::new(app, "main")
                 .title("MediaSource")
-                .inner_size(1140.0, 740.0)
+                .inner_size(1200.0, 780.0)
                 .min_inner_size(820.0, 560.0)
                 .decorations(false)
                 .resizable(true)
                 .shadow(true)
                 .center()
                 .build()?;
+
+            let ui_builder = tauri::webview::WebviewBuilder::new(
+                "main_ui",
+                WebviewUrl::App("index.html".into()),
+            );
+            let ui_wv = window.add_child(
+                ui_builder,
+                tauri::LogicalPosition::new(0.0, 0.0),
+                tauri::LogicalSize::new(1200.0, 780.0),
+            )?;
+
+            let win_resize = window.clone();
+            let ui_resize = ui_wv.clone();
+            window.on_window_event(move |ev| {
+                if let tauri::WindowEvent::Resized(size) = ev {
+                    let _ = ui_resize.set_size(*size);
+                    if let Some(emb) = win_resize.get_webview("embedded_app") {
+                        let sf = win_resize.scale_factor().unwrap_or(1.0).max(0.5);
+                        let top_off = win_resize
+                            .app_handle()
+                            .try_state::<EmbeddedState>()
+                            .and_then(|s| s.top_offset.lock().ok().map(|v| *v))
+                            .unwrap_or(38.0);
+                        let log_w = (size.width as f64) / sf;
+                        let log_h = ((size.height as f64) / sf - top_off).max(200.0);
+                        let _ = emb.set_position(tauri::LogicalPosition::new(0.0, top_off));
+                        let _ = emb.set_size(tauri::LogicalSize::new(log_w, log_h));
+                    }
+                }
+            });
 
             #[cfg(windows)]
             {
@@ -559,7 +738,6 @@ fn main() {
                     }
                 }
             }
-            let _ = app.get_webview_window("main");
             Ok(())
         })
         .run(tauri::generate_context!())
