@@ -4,10 +4,9 @@ use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::Mutex;
 use std::thread;
 use std::time::Duration;
-use tauri::{AppHandle, Emitter, Manager, WebviewUrl};
+use tauri::{AppHandle, Emitter, WebviewUrl, WebviewWindowBuilder};
 
 #[cfg(windows)]
 use std::os::windows::process::CommandExt;
@@ -37,11 +36,6 @@ impl Default for HubConfig {
             launch_in_hub: true,
         }
     }
-}
-
-struct EmbeddedState {
-    visible: Mutex<bool>,
-    top_offset: Mutex<f64>,
 }
 
 #[derive(Debug, Serialize, Clone)]
@@ -582,57 +576,6 @@ fn launch_app_sync(app_id: String) -> Result<LaunchResult, String> {
 }
 
 #[tauri::command]
-async fn show_embedded_app(
-    window: tauri::Window,
-    state: tauri::State<'_, EmbeddedState>,
-    url: String,
-    top_offset: f64,
-) -> Result<(), String> {
-    let parsed: tauri::Url = url.parse().map_err(|e| format!("Invalid URL: {}", e))?;
-    let sf = window.scale_factor().unwrap_or(1.0).max(0.5);
-    let phys = window.inner_size().map_err(|e| e.to_string())?;
-    let log_w = (phys.width as f64) / sf;
-    let log_h = ((phys.height as f64) / sf - top_offset).max(200.0);
-
-    if let Ok(mut to) = state.top_offset.lock() {
-        *to = top_offset;
-    }
-    if let Ok(mut vis) = state.visible.lock() {
-        *vis = true;
-    }
-
-    if let Some(existing) = window.get_webview("embedded_app") {
-        let _ = existing.set_position(tauri::LogicalPosition::new(0.0, top_offset));
-        let _ = existing.set_size(tauri::LogicalSize::new(log_w, log_h));
-        let _ = existing.show();
-        return Ok(());
-    }
-
-    let builder = tauri::webview::WebviewBuilder::new("embedded_app", WebviewUrl::External(parsed));
-    let wv = window
-        .add_child(
-            builder,
-            tauri::LogicalPosition::new(0.0, top_offset),
-            tauri::LogicalSize::new(log_w, log_h),
-        )
-        .map_err(|e| e.to_string())?;
-    let _ = wv.show();
-    Ok(())
-}
-
-#[tauri::command]
-async fn hide_embedded_app(window: tauri::Window, state: tauri::State<'_, EmbeddedState>) -> Result<(), String> {
-    if let Ok(mut vis) = state.visible.lock() {
-        *vis = false;
-    }
-    if let Some(existing) = window.get_webview("embedded_app") {
-        let _ = existing.eval("document.querySelectorAll('video,audio').forEach(m=>{try{m.pause();}catch{}});");
-        let _ = existing.hide();
-    }
-    Ok(())
-}
-
-#[tauri::command]
 fn uninstall_app(app_id: String) -> Result<HubState, String> {
     if app_id != "tiktok-scroller" {
         return Err("Nothing to uninstall for this module.".to_string());
@@ -693,17 +636,17 @@ async fn install_prerequisite(tool: String) -> Result<HubState, String> {
 }
 
 #[tauri::command]
-fn win_drag(window: tauri::Window) {
+fn win_drag(window: tauri::WebviewWindow) {
     let _ = window.start_dragging();
 }
 
 #[tauri::command]
-fn win_minimize(window: tauri::Window) {
+fn win_minimize(window: tauri::WebviewWindow) {
     let _ = window.minimize();
 }
 
 #[tauri::command]
-fn win_toggle_maximize(window: tauri::Window) {
+fn win_toggle_maximize(window: tauri::WebviewWindow) {
     if window.is_maximized().unwrap_or(false) {
         let _ = window.unmaximize();
     } else {
@@ -712,17 +655,13 @@ fn win_toggle_maximize(window: tauri::Window) {
 }
 
 #[tauri::command]
-fn win_close(window: tauri::Window) {
+fn win_close(window: tauri::WebviewWindow) {
     let _ = window.close();
     std::process::exit(0);
 }
 
 fn main() {
     tauri::Builder::default()
-        .manage(EmbeddedState {
-            visible: Mutex::new(false),
-            top_offset: Mutex::new(38.0),
-        })
         .invoke_handler(tauri::generate_handler![
             get_hub_state,
             check_all_updates,
@@ -730,8 +669,6 @@ fn main() {
             set_launch_in_hub,
             install_or_update_app,
             launch_app,
-            show_embedded_app,
-            hide_embedded_app,
             uninstall_app,
             open_app_folder,
             install_prerequisite,
@@ -741,7 +678,7 @@ fn main() {
             win_close,
         ])
         .setup(|app| {
-            let window = tauri::window::WindowBuilder::new(app, "main")
+            let window = WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
                 .title("MediaSource")
                 .inner_size(1200.0, 780.0)
                 .min_inner_size(820.0, 560.0)
@@ -750,36 +687,6 @@ fn main() {
                 .shadow(true)
                 .center()
                 .build()?;
-
-            let ui_builder = tauri::webview::WebviewBuilder::new(
-                "main_ui",
-                WebviewUrl::App("index.html".into()),
-            );
-            let ui_wv = window.add_child(
-                ui_builder,
-                tauri::LogicalPosition::new(0.0, 0.0),
-                tauri::LogicalSize::new(1200.0, 780.0),
-            )?;
-
-            let win_resize = window.clone();
-            let ui_resize = ui_wv.clone();
-            window.on_window_event(move |ev| {
-                if let tauri::WindowEvent::Resized(size) = ev {
-                    let _ = ui_resize.set_size(*size);
-                    if let Some(emb) = win_resize.get_webview("embedded_app") {
-                        let sf = win_resize.scale_factor().unwrap_or(1.0).max(0.5);
-                        let top_off = win_resize
-                            .app_handle()
-                            .try_state::<EmbeddedState>()
-                            .and_then(|s| s.top_offset.lock().ok().map(|v| *v))
-                            .unwrap_or(38.0);
-                        let log_w = (size.width as f64) / sf;
-                        let log_h = ((size.height as f64) / sf - top_off).max(200.0);
-                        let _ = emb.set_position(tauri::LogicalPosition::new(0.0, top_off));
-                        let _ = emb.set_size(tauri::LogicalSize::new(log_w, log_h));
-                    }
-                }
-            });
 
             #[cfg(windows)]
             {

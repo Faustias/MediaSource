@@ -140,6 +140,7 @@
     hubVersionBadge: document.getElementById('hubVersionBadge'),
     embeddedBackBtn: document.getElementById('embeddedBackBtn'),
     embeddedAppName: document.getElementById('embeddedAppName'),
+    embeddedAppFrame: document.getElementById('embeddedAppFrame'),
     launchInHubToggle: document.getElementById('launchInHubToggle'),
     welcomeView: document.getElementById('welcomeView'),
     welcomeAppList: document.getElementById('welcomeAppList'),
@@ -406,9 +407,12 @@
   async function handleLaunch(appId) {
     try {
       const res = await invoke('launch_app', { appId });
-      if (res && res.embedded && res.url) {
+      if (res && res.embedded && res.url && el.embeddedAppFrame) {
         const appObj = hubState?.apps?.find((a) => a.id === appId);
-        await invoke('show_embedded_app', { url: res.url, topOffset: 38 });
+        if (el.embeddedAppFrame.src !== res.url && el.embeddedAppFrame.src !== res.url + '/') {
+          el.embeddedAppFrame.src = res.url;
+        }
+        el.embeddedAppFrame.hidden = false;
         if (el.embeddedBackBtn) el.embeddedBackBtn.hidden = false;
         if (el.embeddedAppName) {
           el.embeddedAppName.textContent = `/ ${appObj?.name || appId}`;
@@ -422,8 +426,12 @@
     }
   }
 
-  el.embeddedBackBtn?.addEventListener('click', async () => {
-    await invoke('hide_embedded_app').catch(() => {});
+  el.embeddedBackBtn?.addEventListener('click', () => {
+    if (el.embeddedAppFrame) {
+      // Unload cleanly so video/audio stops immediately, reloads in <50ms on next Launch
+      el.embeddedAppFrame.hidden = true;
+      el.embeddedAppFrame.src = 'about:blank';
+    }
     el.embeddedBackBtn.hidden = true;
     if (el.embeddedAppName) el.embeddedAppName.hidden = true;
   });
