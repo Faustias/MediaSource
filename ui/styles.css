@@ -21,7 +21,13 @@
   --radius-lg: 16px;
 }
 
-/* Native Chromium View Transition radial wave from click point */
+@property --wave-p {
+  syntax: '<percentage>';
+  inherits: false;
+  initial-value: 0%;
+}
+
+/* Silky soft-feathered radial theme fill from exact click coordinates (100% GPU vector, zero pixelation) */
 ::view-transition-old(root) {
   animation: none;
   z-index: 1;
@@ -29,48 +35,57 @@
 
 ::view-transition-new(root) {
   z-index: 2;
-  animation: themeWaveExpand 0.56s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+  -webkit-mask-image: radial-gradient(
+    circle at var(--wave-x) var(--wave-y),
+    #000 calc(var(--wave-p) - 22%),
+    transparent calc(var(--wave-p) + 8%)
+  );
+  mask-image: radial-gradient(
+    circle at var(--wave-x) var(--wave-y),
+    #000 calc(var(--wave-p) - 22%),
+    transparent calc(var(--wave-p) + 8%)
+  );
+  animation: softThemeFill 0.92s cubic-bezier(0.16, 1, 0.3, 1) forwards;
 }
 
-@keyframes themeWaveExpand {
-  from {
-    clip-path: circle(0px at var(--wave-x) var(--wave-y));
+@keyframes softThemeFill {
+  0% {
+    --wave-p: 0%;
   }
-  to {
-    clip-path: circle(var(--wave-r) at var(--wave-x) var(--wave-y));
+  100% {
+    --wave-p: 135%;
   }
 }
 
 .theme-pulse-ring {
   position: fixed;
-  left: 0;
-  top: 0;
-  width: 20px;
-  height: 20px;
-  border-radius: 50%;
+  inset: 0;
+  width: 100vw;
+  height: 100vh;
   pointer-events: none;
   z-index: 9999;
   opacity: 0;
-  transform: translate(-50%, -50%) scale(0);
-  border: 2px solid var(--accent);
-  box-shadow: 0 0 36px rgba(var(--accent-rgb), 0.7), inset 0 0 28px rgba(var(--accent-rgb), 0.35);
+  background: radial-gradient(
+    circle at var(--wave-x) var(--wave-y),
+    rgba(var(--accent-rgb), 0.22) 0%,
+    rgba(var(--accent-rgb), 0.08) 38%,
+    transparent 72%
+  );
 }
 
 .theme-pulse-ring.animating {
-  animation: pulseRingWave 0.62s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+  animation: softColorBloom 0.95s cubic-bezier(0.16, 1, 0.3, 1) forwards;
 }
 
-@keyframes pulseRingWave {
+@keyframes softColorBloom {
   0% {
-    opacity: 0.9;
-    transform: translate(-50%, -50%) scale(0.4);
+    opacity: 0;
   }
-  65% {
-    opacity: 0.45;
+  28% {
+    opacity: 1;
   }
   100% {
     opacity: 0;
-    transform: translate(-50%, -50%) scale(var(--ring-scale, 90));
   }
 }
 

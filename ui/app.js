@@ -190,18 +190,12 @@
     root.setProperty('--wave-y', `${y}px`);
     root.setProperty('--wave-r', `${maxR}px`);
 
-    // Trigger luminous expanding pulse ring from click coordinates
-    const ring = document.getElementById('themePulseRing');
-    if (ring) {
-      const th = SERVICE_THEMES[appId] || SERVICE_THEMES['tiktok-scroller'];
-      ring.style.left = `${x}px`;
-      ring.style.top = `${y}px`;
-      ring.style.borderColor = th.accent;
-      ring.style.boxShadow = `0 0 36px rgba(${th.rgb}, 0.72), inset 0 0 28px rgba(${th.rgb}, 0.35)`;
-      ring.style.setProperty('--ring-scale', String(Math.max(40, Math.ceil((maxR * 2) / 20))));
-      ring.classList.remove('animating');
-      void ring.offsetWidth;
-      ring.classList.add('animating');
+    // Trigger smooth full-screen GPU radial color bloom from click coordinates (zero scaling pixelation)
+    const wash = document.getElementById('themePulseRing');
+    if (wash && changed) {
+      wash.classList.remove('animating');
+      void wash.offsetWidth;
+      wash.classList.add('animating');
     }
 
     const commit = () => {
