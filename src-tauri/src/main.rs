@@ -229,7 +229,9 @@ fn locate_tiktok_scroller() -> Option<(PathBuf, bool)> {
     None
 }
 
-fn fetch_github_latest_version(repo: &str) -> Option<String> {
+fn fetch_github_latest_version(repo: &str) -> (Option<String>, Option<String>) {
+    let mut ver: Option<String> = None;
+    let mut sha: Option<String> = None;
     let pkg_url = format!("https://raw.githubusercontent.com/{}/main/package.json", repo);
     if let Ok(resp) = ureq::get(&pkg_url)
         .set("User-Agent", "MediaSource-Hub")
@@ -237,33 +239,73 @@ fn fetch_github_latest_version(repo: &str) -> Option<String> {
         .call()
     {
         if let Ok(val) = resp.into_json::<serde_json::Value>() {
-            if let Some(ver) = val.get("version").and_then(|v| v.as_str()) {
-                return Some(ver.trim().trim_start_matches('v').to_string());
+            if let Some(v) = val.get("version").and_then(|v| v.as_str()) {
+                ver = Some(v.trim().trim_start_matches('v').to_string());
             }
         }
     }
-    None
+    let commit_url = format!("https://api.github.com/repos/{}/commits/main", repo);
+    if let Ok(resp) = ureq::get(&commit_url)
+        .set("User-Agent", "MediaSource-Hub")
+        .timeout(std::time::Duration::from_secs(6))
+        .call()
+    {
+        if let Ok(val) = resp.into_json::<serde_json::Value>() {
+            if let Some(s) = val.get("sha").and_then(|v| v.as_str()) {
+                sha = Some(s.chars().take(7).collect());
+            }
+        }
+    }
+    (ver, sha)
+}
+
+fn read_local_commit(dir: &Path) -> Option<String> {
+    if dir.join(".git").exists() {
+        if let Ok(out) = run_hidden_cmd("git", &["rev-parse", "--short=7", "HEAD"], Some(dir)) {
+            let s = out.trim().to_string();
+            if !s.is_empty() {
+                return Some(s);
+            }
+        }
+    }
+    fs::read_to_string(dir.join(".hub-commit"))
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
 }
 
 fn build_apps_catalog(check_remote: bool) -> Vec<AppEntry> {
     let tt_loc = locate_tiktok_scroller();
-    let (tt_installed, tt_external, tt_path, tt_ver, tt_rust_ready) = match tt_loc {
+    let (tt_installed, tt_external, tt_path, tt_ver, tt_local_sha, tt_rust_ready) = match tt_loc {
         Some((p, is_ext)) => {
             let ver = read_package_version(&p);
+            let sha = read_local_commit(&p);
             let rust_ready = p.join("pip-tauri").join("tt-doomscroll-pip.exe").exists();
-            (true, is_ext, Some(p.to_string_lossy().to_string()), ver, rust_ready)
+            (true, is_ext, Some(p.to_string_lossy().to_string()), ver, sha, rust_ready)
         }
-        None => (false, false, None, None, false),
+        None => (false, false, None, None, None, false),
     };
 
-    let tt_latest = if check_remote {
+    let (tt_latest, tt_remote_sha) = if check_remote {
         fetch_github_latest_version("Faustias/TikTok-Scroller")
     } else {
-        None
+        (None, None)
     };
-    let tt_update = match (&tt_latest, &tt_ver) {
+    let semver_newer = match (&tt_latest, &tt_ver) {
         (Some(lat), Some(cur)) => compare_semver(lat, cur) > 0,
         _ => false,
+    };
+    let commit_newer = match (&tt_remote_sha, &tt_local_sha) {
+        (Some(r), Some(l)) => r != l,
+        (Some(_), None) => tt_installed,
+        _ => false,
+    };
+    let tt_update = tt_installed && (semver_newer || commit_newer);
+    let tt_latest_display = match (&tt_latest, &tt_remote_sha) {
+        (Some(v), Some(s)) => Some(format!("{} ({})", v, s)),
+        (Some(v), None) => Some(v.clone()),
+        (None, Some(s)) => Some(s.clone()),
+        (None, None) => None,
     };
 
     vec![
@@ -278,7 +320,7 @@ fn build_apps_catalog(check_remote: bool) -> Vec<AppEntry> {
             external_link: tt_external,
             install_path: tt_path,
             installed_version: tt_ver,
-            latest_version: tt_latest,
+            latest_version: tt_latest_display,
             update_available: tt_update,
             rust_pip_ready: tt_rust_ready,
         },
@@ -349,8 +391,10 @@ fn get_hub_state() -> HubState {
 }
 
 #[tauri::command]
-fn check_all_updates() -> HubState {
-    build_hub_state(true)
+async fn check_all_updates() -> Result<HubState, String> {
+    tauri::async_runtime::spawn_blocking(|| build_hub_state(true))
+        .await
+        .map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -462,6 +506,11 @@ fn install_or_update_app(app: AppHandle, app_id: String) -> Result<HubState, Str
         exe_str
     );
     let _ = run_hidden_cmd("powershell", &["-NoProfile", "-Command", &ps_exe], None);
+
+    emit_prog(95, "Saving version metadata...");
+    if let (_, Some(sha)) = fetch_github_latest_version("Faustias/TikTok-Scroller") {
+        let _ = fs::write(target_dir.join(".hub-commit"), sha);
+    }
 
     emit_prog(100, "TikTok Scroller ready!");
     Ok(build_hub_state(false))

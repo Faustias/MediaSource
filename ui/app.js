@@ -43,7 +43,8 @@
       btnComingSoon: 'In Development',
       notInstalled: 'Not installed',
       foundInstalled: 'Installed',
-      updatesChecked: 'Update check complete',
+      updatesChecked: 'All services are up to date!',
+      updatesFoundCount: 'Updates available for {n} service(s)!',
       appsDesc: {
         'tiktok-scroller': {
           desc: 'Zero-lag TikTok Collection Scroller with DoomScroll PiP overlay, Lock & Dynamic Opacity, Grid View, Photo Carousels, and Account Sync.',
@@ -101,7 +102,8 @@
       btnComingSoon: 'В разработке',
       notInstalled: 'Не установлено',
       foundInstalled: 'Установлено',
-      updatesChecked: 'Проверка обновлений завершена',
+      updatesChecked: 'Все сервисы обновлены до последней версии!',
+      updatesFoundCount: 'Доступны обновления ({n})!',
       appsDesc: {
         'tiktok-scroller': {
           desc: 'Быстрый просмотрщик коллекций TikTok без лагов с DoomScroll PiP, режимом Lock, Dynamic Opacity, сеткой превью и синхронизацией аккаунта.',
@@ -517,9 +519,13 @@
     try {
       hubState = await invoke('check_all_updates');
       renderAll();
-      showToast(t('updatesChecked'), 2400);
+      const updCount = (hubState?.apps || []).filter((a) => a.updateAvailable).length;
+      showToast(
+        updCount > 0 ? t('updatesFoundCount').replace('{n}', String(updCount)) : t('updatesChecked'),
+        3200
+      );
     } catch (err) {
-      showToast(String(err), 3500);
+      showToast(String(err), 4000);
     } finally {
       btn.disabled = false;
       btn.textContent = t('checkUpdates');
