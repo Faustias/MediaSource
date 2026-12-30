@@ -364,6 +364,12 @@ html, body {
   gap: 14px;
 }
 
+.apps-divider {
+  border: none;
+  border-top: 1px solid var(--border-strong);
+  margin: 22px 0 18px;
+}
+
 .app-card {
   position: relative;
   border-radius: var(--radius-md);
@@ -491,6 +497,19 @@ html, body {
 
 .btn-danger:hover:not(:disabled) {
   background: rgba(232, 17, 35, 0.28);
+  color: #fff;
+}
+
+.btn-update-ready {
+  background: #1db954;
+  border-color: #2ee573;
+  color: #fff;
+  box-shadow: 0 0 16px rgba(29, 185, 84, 0.38);
+}
+
+.btn-update-ready:hover:not(:disabled) {
+  background: #22cf5f;
+  border-color: #52f28e;
   color: #fff;
 }
 

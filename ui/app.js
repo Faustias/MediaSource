@@ -20,7 +20,8 @@
       checkUpdates: 'Check updates',
       checking: 'Checking...',
       allServices: 'MediaSource Services',
-      installedServices: 'Installed Services',
+      installedServices: 'Installed',
+      notInstalledServices: 'Not Installed',
       settingsTitle: 'Hub Settings & Environment',
       launchInHubLabel: 'Launch apps inside MediaSource (single window)',
       launchInHubSub: 'Open TikTok Scroller and other services directly inside this window instead of spawning separate windows.',
@@ -79,7 +80,8 @@
       checkUpdates: 'Проверить обновления',
       checking: 'Проверка...',
       allServices: 'Сервисы MediaSource',
-      installedServices: 'Установленные сервисы',
+      installedServices: 'Установленные',
+      notInstalledServices: 'Не установленные',
       settingsTitle: 'Настройки хаба и окружения',
       launchInHubLabel: 'Запускать приложения внутри MediaSource (в одном окне)',
       launchInHubSub: 'Открывает TikTok Scroller и будущие сервисы прямо внутри этого окна, не плодя лишние окна.',
@@ -154,9 +156,14 @@
     heroDesc: document.getElementById('heroDesc'),
     heroTags: document.getElementById('heroTags'),
     heroActions: document.getElementById('heroActions'),
-    appsSectionTitle: document.getElementById('appsSectionTitle'),
-    appsCountMeta: document.getElementById('appsCountMeta'),
-    appsGrid: document.getElementById('appsGrid'),
+    installedGroup: document.getElementById('installedGroup'),
+    installedCountMeta: document.getElementById('installedCountMeta'),
+    installedGrid: document.getElementById('installedGrid'),
+    appsDivider: document.getElementById('appsDivider'),
+    notInstalledGroup: document.getElementById('notInstalledGroup'),
+    notInstalledCountMeta: document.getElementById('notInstalledCountMeta'),
+    notInstalledGrid: document.getElementById('notInstalledGrid'),
+    checkUpdatesBtn: document.getElementById('checkUpdatesBtn'),
     appsDirPath: document.getElementById('appsDirPath'),
     prereqNodeStatus: document.getElementById('prereqNodeStatus'),
     prereqYtDlpStatus: document.getElementById('prereqYtDlpStatus'),
@@ -292,8 +299,8 @@
 
       const updBtn = document.createElement('button');
       updBtn.type = 'button';
-      updBtn.className = 'btn btn-secondary';
-      updBtn.textContent = t('btnUpdate');
+      updBtn.className = app.updateAvailable ? 'btn btn-update-ready' : 'btn btn-secondary';
+      updBtn.textContent = app.updateAvailable ? `↑ ${t('btnUpdate')}` : t('btnUpdate');
       updBtn.onclick = () => handleInstallOrUpdate(app.id);
       el.heroActions.appendChild(updBtn);
 
@@ -322,65 +329,87 @@
     }
   }
 
+  function buildAppCard(app) {
+    const meta = I18N[lang].appsDesc[app.id] || { desc: '', icon: 'MS' };
+    const card = document.createElement('div');
+    card.className = 'app-card' + (app.id === selectedAppId ? ' selected' : '');
+    card.style.setProperty('--card-accent', app.accent);
+    card.onclick = () => {
+      selectedAppId = app.id;
+      renderHero();
+      renderGrid();
+    };
+
+    const top = document.createElement('div');
+    top.className = 'app-card-top';
+    const ico = document.createElement('div');
+    ico.className = 'app-icon-box';
+    ico.textContent = meta.icon;
+    const badge = document.createElement('span');
+    badge.className = 'pill ' + (app.updateAvailable ? 'update' : (app.installed ? 'ready' : (app.status === 'available' ? 'update' : 'soon')));
+    badge.textContent = app.updateAvailable
+      ? t('badgeUpdate')
+      : (app.installed ? t('badgeInstalled') : (app.status === 'available' ? t('badgeAvailable') : t('badgeSoon')));
+    top.append(ico, badge);
+
+    const title = document.createElement('div');
+    title.className = 'app-card-title';
+    title.textContent = app.name;
+
+    const desc = document.createElement('div');
+    desc.className = 'app-card-desc';
+    desc.textContent = meta.desc;
+
+    const foot = document.createElement('div');
+    foot.className = 'app-card-footer';
+    const ver = document.createElement('span');
+    ver.textContent = app.installedVersion ? `v${app.installedVersion}` : (app.status === 'available' ? t('notInstalled') : t('badgeSoon'));
+    foot.appendChild(ver);
+
+    if (app.installed) {
+      const quickBtn = document.createElement('button');
+      quickBtn.type = 'button';
+      quickBtn.className = app.updateAvailable ? 'btn btn-update-ready btn-sm' : 'btn btn-primary btn-sm';
+      quickBtn.textContent = app.updateAvailable ? `↑ ${t('btnUpdate')}` : t('btnLaunch');
+      quickBtn.onclick = (e) => {
+        e.stopPropagation();
+        if (app.updateAvailable) handleInstallOrUpdate(app.id);
+        else handleLaunch(app.id);
+      };
+      foot.appendChild(quickBtn);
+    }
+
+    card.append(top, title, desc, foot);
+    return card;
+  }
+
   function renderGrid() {
     if (!hubState) return;
-    const list = activeView === 'installed'
-      ? hubState.apps.filter((a) => a.installed)
-      : hubState.apps;
+    const installedList = hubState.apps.filter((a) => a.installed);
+    const notInstalledList = hubState.apps.filter((a) => !a.installed);
 
-    el.appsSectionTitle.textContent = activeView === 'installed' ? t('installedServices') : t('allServices');
-    el.appsCountMeta.textContent = `${list.length}`;
-    el.appsGrid.innerHTML = '';
+    if (el.installedGroup && el.installedGrid) {
+      el.installedGroup.hidden = installedList.length === 0;
+      if (el.installedCountMeta) el.installedCountMeta.textContent = String(installedList.length);
+      el.installedGrid.innerHTML = '';
+      for (const app of installedList) el.installedGrid.appendChild(buildAppCard(app));
+    }
 
-    for (const app of list) {
-      const meta = I18N[lang].appsDesc[app.id] || { desc: '', icon: 'MS' };
-      const card = document.createElement('div');
-      card.className = 'app-card' + (app.id === selectedAppId ? ' selected' : '');
-      card.style.setProperty('--card-accent', app.accent);
-      card.onclick = () => {
-        selectedAppId = app.id;
-        renderHero();
-        renderGrid();
-      };
+    if (el.appsDivider) {
+      el.appsDivider.hidden = installedList.length === 0 || notInstalledList.length === 0;
+    }
 
-      const top = document.createElement('div');
-      top.className = 'app-card-top';
-      const ico = document.createElement('div');
-      ico.className = 'app-icon-box';
-      ico.textContent = meta.icon;
-      const badge = document.createElement('span');
-      badge.className = 'pill ' + (app.installed ? 'ready' : (app.status === 'available' ? 'update' : 'soon'));
-      badge.textContent = app.installed ? t('badgeInstalled') : (app.status === 'available' ? t('badgeAvailable') : t('badgeSoon'));
-      top.append(ico, badge);
+    if (el.notInstalledGroup && el.notInstalledGrid) {
+      el.notInstalledGroup.hidden = notInstalledList.length === 0;
+      if (el.notInstalledCountMeta) el.notInstalledCountMeta.textContent = String(notInstalledList.length);
+      el.notInstalledGrid.innerHTML = '';
+      for (const app of notInstalledList) el.notInstalledGrid.appendChild(buildAppCard(app));
+    }
 
-      const title = document.createElement('div');
-      title.className = 'app-card-title';
-      title.textContent = app.name;
-
-      const desc = document.createElement('div');
-      desc.className = 'app-card-desc';
-      desc.textContent = meta.desc;
-
-      const foot = document.createElement('div');
-      foot.className = 'app-card-footer';
-      const ver = document.createElement('span');
-      ver.textContent = app.installedVersion ? `v${app.installedVersion}` : (app.status === 'available' ? t('notInstalled') : t('badgeSoon'));
-      foot.appendChild(ver);
-
-      if (app.installed) {
-        const quickBtn = document.createElement('button');
-        quickBtn.type = 'button';
-        quickBtn.className = 'btn btn-primary btn-sm';
-        quickBtn.textContent = t('btnLaunch');
-        quickBtn.onclick = (e) => {
-          e.stopPropagation();
-          handleLaunch(app.id);
-        };
-        foot.appendChild(quickBtn);
-      }
-
-      card.append(top, title, desc, foot);
-      el.appsGrid.appendChild(card);
+    const anyUpdate = hubState.apps.some((a) => a.updateAvailable);
+    if (el.checkUpdatesBtn) {
+      el.checkUpdatesBtn.classList.toggle('btn-update-ready', anyUpdate);
+      el.checkUpdatesBtn.classList.toggle('btn-secondary', !anyUpdate);
     }
   }
 
@@ -609,12 +638,18 @@
     });
   }
 
-  // Initial load
+  // Initial load + automatic silent update check so Update button lights up green when an update exists
   applyI18n();
   invoke('get_hub_state')
     .then((st) => {
       hubState = st;
       renderAll();
+      invoke('check_all_updates')
+        .then((fresh) => {
+          hubState = fresh;
+          renderAll();
+        })
+        .catch(() => {});
     })
     .catch(() => {
       // Preview fallback outside Tauri
