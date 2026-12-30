@@ -440,7 +440,13 @@ fn ensure_tiktok_server_running(dir: &Path) -> Result<String, String> {
 }
 
 #[tauri::command]
-fn install_or_update_app(app: AppHandle, app_id: String) -> Result<HubState, String> {
+async fn install_or_update_app(app: AppHandle, app_id: String) -> Result<HubState, String> {
+    tauri::async_runtime::spawn_blocking(move || install_or_update_app_sync(app, app_id))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+fn install_or_update_app_sync(app: AppHandle, app_id: String) -> Result<HubState, String> {
     if app_id != "tiktok-scroller" {
         return Err("This module is coming soon and not published yet.".to_string());
     }
@@ -517,7 +523,13 @@ fn install_or_update_app(app: AppHandle, app_id: String) -> Result<HubState, Str
 }
 
 #[tauri::command]
-fn launch_app(app_id: String) -> Result<LaunchResult, String> {
+async fn launch_app(app_id: String) -> Result<LaunchResult, String> {
+    tauri::async_runtime::spawn_blocking(move || launch_app_sync(app_id))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+fn launch_app_sync(app_id: String) -> Result<LaunchResult, String> {
     if app_id != "tiktok-scroller" {
         return Err("This module is not installed yet.".to_string());
     }
@@ -570,9 +582,9 @@ fn launch_app(app_id: String) -> Result<LaunchResult, String> {
 }
 
 #[tauri::command]
-fn show_embedded_app(
+async fn show_embedded_app(
     window: tauri::Window,
-    state: tauri::State<EmbeddedState>,
+    state: tauri::State<'_, EmbeddedState>,
     url: String,
     top_offset: f64,
 ) -> Result<(), String> {
@@ -596,12 +608,7 @@ fn show_embedded_app(
         return Ok(());
     }
 
-    let mut builder = tauri::webview::WebviewBuilder::new("embedded_app", WebviewUrl::External(parsed));
-    if let Some((dir, _)) = locate_tiktok_scroller() {
-        let prof = dir.join("data").join("tauri-webview-profile");
-        let _ = fs::create_dir_all(&prof);
-        builder = builder.data_directory(prof);
-    }
+    let builder = tauri::webview::WebviewBuilder::new("embedded_app", WebviewUrl::External(parsed));
     let wv = window
         .add_child(
             builder,
@@ -614,7 +621,7 @@ fn show_embedded_app(
 }
 
 #[tauri::command]
-fn hide_embedded_app(window: tauri::Window, state: tauri::State<EmbeddedState>) -> Result<(), String> {
+async fn hide_embedded_app(window: tauri::Window, state: tauri::State<'_, EmbeddedState>) -> Result<(), String> {
     if let Ok(mut vis) = state.visible.lock() {
         *vis = false;
     }
@@ -660,25 +667,29 @@ fn open_app_folder(app_id: String) -> Result<(), String> {
 }
 
 #[tauri::command]
-fn install_prerequisite(tool: String) -> Result<HubState, String> {
-    let pkg_id = match tool.as_str() {
-        "nodejs" => "OpenJS.NodeJS.LTS",
-        "ytdlp" => "yt-dlp.yt-dlp",
-        _ => return Err("Unknown tool".to_string()),
-    };
-    let _ = run_hidden_cmd(
-        "winget",
-        &[
-            "install",
-            "--id",
-            pkg_id,
-            "-e",
-            "--accept-package-agreements",
-            "--accept-source-agreements",
-        ],
-        None,
-    );
-    Ok(build_hub_state(false))
+async fn install_prerequisite(tool: String) -> Result<HubState, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let pkg_id = match tool.as_str() {
+            "nodejs" => "OpenJS.NodeJS.LTS",
+            "ytdlp" => "yt-dlp.yt-dlp",
+            _ => return Err("Unknown tool".to_string()),
+        };
+        let _ = run_hidden_cmd(
+            "winget",
+            &[
+                "install",
+                "--id",
+                pkg_id,
+                "-e",
+                "--accept-package-agreements",
+                "--accept-source-agreements",
+            ],
+            None,
+        );
+        Ok(build_hub_state(false))
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
