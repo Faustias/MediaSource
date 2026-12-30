@@ -147,7 +147,138 @@ html, body {
 
 .tb-drag-spacer {
   flex: 1;
+  min-width: 28px;
   height: 100%;
+}
+
+/* Browser-Style Tab Bar in Titlebar */
+.tab-strip {
+  display: flex;
+  align-items: flex-end;
+  gap: 3px;
+  height: 100%;
+  padding: 5px 4px 0 12px;
+  min-width: 0;
+  max-width: calc(100vw - 360px);
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.tab-strip::-webkit-scrollbar {
+  display: none;
+}
+
+.open-tabs-list {
+  display: flex;
+  align-items: flex-end;
+  gap: 3px;
+}
+
+.browser-tab {
+  position: relative;
+  height: 32px;
+  max-width: 195px;
+  min-width: 72px;
+  padding: 0 10px;
+  border-radius: 9px 9px 0 0;
+  border: 1px solid transparent;
+  border-bottom: none;
+  background: rgba(255, 255, 255, 0.035);
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background 0.14s, color 0.14s, border-color 0.14s;
+}
+
+.browser-tab.hub-tab {
+  min-width: 68px;
+}
+
+.browser-tab:hover {
+  background: rgba(255, 255, 255, 0.08);
+  color: var(--text-primary);
+}
+
+.browser-tab.active {
+  background: var(--bg-root);
+  color: #fff;
+  border-color: rgba(var(--tab-rgb, var(--accent-rgb)), 0.42);
+  box-shadow: inset 0 2px 0 var(--tab-accent, var(--accent));
+}
+
+.tab-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--tab-accent, var(--accent));
+  box-shadow: 0 0 8px rgba(var(--tab-rgb, var(--accent-rgb)), 0.65);
+  flex-shrink: 0;
+}
+
+.tab-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tab-close-btn {
+  width: 18px;
+  height: 18px;
+  margin-left: 2px;
+  margin-right: -4px;
+  border: none;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 11px;
+  line-height: 1;
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background 0.12s, color 0.12s;
+}
+
+.tab-close-btn:hover {
+  background: rgba(255, 255, 255, 0.14);
+  color: #fff;
+}
+
+.tab-new-btn {
+  width: 26px;
+  height: 26px;
+  margin-bottom: 3px;
+  margin-left: 2px;
+  border: 1px solid transparent;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: 16px;
+  font-weight: 600;
+  line-height: 1;
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background 0.14s, color 0.14s;
+}
+
+.tab-new-btn:hover {
+  background: rgba(255, 255, 255, 0.09);
+  color: #fff;
+}
+
+.tb-hub-upd {
+  height: 24px;
+  padding: 0 9px !important;
+  font-size: 11px !important;
 }
 
 .tb-right {
@@ -209,16 +340,24 @@ html, body {
   color: #fff;
 }
 
-/* Embedded App Frame */
-.embedded-app-frame {
+/* Multi-Tab Embedded Apps Viewport */
+.tabs-viewport {
   position: fixed;
   top: 38px;
   left: 0;
   width: 100vw;
   height: calc(100vh - 38px);
-  border: none;
   background: #0b0c10;
   z-index: 35;
+}
+
+.app-tab-frame {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  border: none;
+  background: #0b0c10;
 }
 
 /* Main Shell */

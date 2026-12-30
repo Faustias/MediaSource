@@ -23,8 +23,9 @@
       installedServices: 'Installed',
       notInstalledServices: 'Not Installed',
       settingsTitle: 'Hub Settings & Environment',
-      launchInHubLabel: 'Launch apps inside MediaSource (single window)',
-      launchInHubSub: 'Open TikTok Scroller and other services directly inside this window instead of spawning separate windows.',
+      launchInHubLabel: 'Open services in browser-style tabs inside MediaSource',
+      launchInHubSub: 'Keep multiple services open simultaneously as tabs inside this window instead of spawning separate windows.',
+      tabHub: 'Hub',
       autoLaunchLabel: 'Auto-launch service on startup',
       autoLaunchSub: 'Automatically open the chosen service immediately when MediaSource starts.',
       autoLaunchNone: 'None (stay in Hub)',
@@ -89,8 +90,9 @@
       installedServices: 'Установленные',
       notInstalledServices: 'Не установленные',
       settingsTitle: 'Настройки хаба и окружения',
-      launchInHubLabel: 'Запускать приложения внутри MediaSource (в одном окне)',
-      launchInHubSub: 'Открывает TikTok Scroller и будущие сервисы прямо внутри этого окна, не плодя лишние окна.',
+      launchInHubLabel: 'Открывать сервисы во вкладках внутри MediaSource',
+      launchInHubSub: 'Позволяет держать сразу несколько сервисов открытыми во вкладках как в браузере, не плодя лишние окна.',
+      tabHub: 'Хаб',
       autoLaunchLabel: 'Автозапуск сервиса при старте',
       autoLaunchSub: 'Автоматически открывать выбранный сервис сразу при запуске MediaSource.',
       autoLaunchNone: 'Не запускать (остаться в хабе)',
@@ -174,6 +176,9 @@
   let hubState = null;
   let activeView = 'home';
   let selectedAppId = 'tiktok-scroller';
+  const openTabs = []; // [{ id, appId, title, url, iframe }]
+  let activeTabId = 'hub';
+  let tabSeq = 0;
 
   function applyThemeVars(appId) {
     const th = SERVICE_THEMES[appId] || SERVICE_THEMES['tiktok-scroller'];
@@ -216,9 +221,10 @@
     hubSelfUpdateBtn: document.getElementById('hubSelfUpdateBtn'),
     settingsUpdateHubBtn: document.getElementById('settingsUpdateHubBtn'),
     hubUpdateStatusText: document.getElementById('hubUpdateStatusText'),
-    embeddedBackBtn: document.getElementById('embeddedBackBtn'),
-    embeddedAppName: document.getElementById('embeddedAppName'),
-    embeddedAppFrame: document.getElementById('embeddedAppFrame'),
+    hubHomeTab: document.getElementById('hubHomeTab'),
+    openTabsList: document.getElementById('openTabsList'),
+    newTabBtn: document.getElementById('newTabBtn'),
+    tabsViewport: document.getElementById('tabsViewport'),
     launchInHubToggle: document.getElementById('launchInHubToggle'),
     autoLaunchSelect: document.getElementById('autoLaunchSelect'),
     welcomeView: document.getElementById('welcomeView'),
@@ -371,7 +377,7 @@
       launchBtn.type = 'button';
       launchBtn.className = 'btn btn-primary';
       launchBtn.textContent = `▶ ${t('btnLaunch')}`;
-      launchBtn.onclick = () => handleLaunch(app.id);
+      launchBtn.onclick = (e) => handleLaunch(app.id, { forceNew: Boolean(e.ctrlKey) });
       el.heroActions.appendChild(launchBtn);
 
       const updBtn = document.createElement('button');
@@ -452,7 +458,7 @@
       quickBtn.onclick = (e) => {
         e.stopPropagation();
         if (app.updateAvailable) handleInstallOrUpdate(app.id);
-        else handleLaunch(app.id);
+        else handleLaunch(app.id, { forceNew: Boolean(e.ctrlKey) });
       };
       foot.appendChild(quickBtn);
     }
@@ -545,21 +551,140 @@
     renderSettings();
   }
 
-  async function handleLaunch(appId) {
+  function renderTabStrip() {
+    if (el.hubHomeTab) {
+      el.hubHomeTab.classList.toggle('active', activeTabId === 'hub');
+      el.hubHomeTab.setAttribute('aria-selected', activeTabId === 'hub' ? 'true' : 'false');
+    }
+    if (!el.openTabsList) return;
+    el.openTabsList.innerHTML = '';
+    for (const tab of openTabs) {
+      const th = SERVICE_THEMES[tab.appId] || SERVICE_THEMES['tiktok-scroller'];
+      const btn = document.createElement('div');
+      btn.className = 'browser-tab' + (tab.id === activeTabId ? ' active' : '');
+      btn.role = 'tab';
+      btn.tabIndex = 0;
+      btn.dataset.tabId = tab.id;
+      btn.style.setProperty('--tab-accent', th.accent);
+      btn.style.setProperty('--tab-rgb', th.rgb);
+      btn.setAttribute('aria-selected', tab.id === activeTabId ? 'true' : 'false');
+
+      const dot = document.createElement('span');
+      dot.className = 'tab-dot';
+
+      const title = document.createElement('span');
+      title.className = 'tab-title';
+      title.textContent = tab.title;
+
+      const closeBtn = document.createElement('button');
+      closeBtn.type = 'button';
+      closeBtn.className = 'tab-close-btn';
+      closeBtn.textContent = '✕';
+      closeBtn.title = 'Close tab (Ctrl+W)';
+      closeBtn.onclick = (e) => {
+        e.stopPropagation();
+        closeTab(tab.id);
+      };
+
+      btn.onclick = () => activateTab(tab.id);
+      btn.onauxclick = (e) => {
+        if (e.button === 1) {
+          e.preventDefault();
+          closeTab(tab.id);
+        }
+      };
+
+      btn.append(dot, title, closeBtn);
+      el.openTabsList.appendChild(btn);
+    }
+  }
+
+  function activateTab(tabId) {
+    const prevTab = openTabs.find((t) => t.id === activeTabId);
+    const nextTab = openTabs.find((t) => t.id === tabId);
+    const targetId = nextTab ? nextTab.id : 'hub';
+
+    if (prevTab && prevTab.appId === 'tiktok-scroller' && (!nextTab || nextTab.appId !== 'tiktok-scroller')) {
+      invoke('tiktok_stage_hide').catch(() => {});
+    }
+
+    activeTabId = targetId;
+
+    if (el.tabsViewport) {
+      el.tabsViewport.hidden = activeTabId === 'hub';
+    }
+    for (const tab of openTabs) {
+      tab.iframe.hidden = tab.id !== activeTabId;
+    }
+
+    if (nextTab) {
+      applyThemeVars(nextTab.appId);
+      if (nextTab.appId === 'tiktok-scroller') {
+        try {
+          nextTab.iframe.contentWindow?.postMessage({ type: 'ms-tab-activated' }, '*');
+        } catch {}
+      }
+    } else {
+      invoke('tiktok_stage_hide').catch(() => {});
+      applyThemeVars(selectedAppId);
+    }
+
+    renderTabStrip();
+  }
+
+  function openOrFocusTab({ appId, title, url, forceNew = false }) {
+    if (!forceNew) {
+      const existing = openTabs.find((t) => t.appId === appId);
+      if (existing) {
+        activateTab(existing.id);
+        return;
+      }
+    }
+    tabSeq += 1;
+    const id = `tab_${tabSeq}`;
+    const iframe = document.createElement('iframe');
+    iframe.className = 'app-tab-frame';
+    iframe.allow = 'autoplay; fullscreen; clipboard-read; clipboard-write';
+    iframe.src = url;
+    iframe.hidden = true;
+    el.tabsViewport?.appendChild(iframe);
+
+    openTabs.push({ id, appId, title, url, iframe });
+    activateTab(id);
+  }
+
+  function closeTab(tabId) {
+    const idx = openTabs.findIndex((t) => t.id === tabId);
+    if (idx === -1) return;
+    const [tab] = openTabs.splice(idx, 1);
+    if (tab.appId === 'tiktok-scroller') {
+      invoke('tiktok_stage_hide').catch(() => {});
+    }
+    try {
+      tab.iframe.src = 'about:blank';
+      tab.iframe.remove();
+    } catch {}
+
+    if (activeTabId === tabId) {
+      const fallback = openTabs[idx] || openTabs[idx - 1];
+      activateTab(fallback ? fallback.id : 'hub');
+    } else {
+      renderTabStrip();
+    }
+  }
+
+  async function handleLaunch(appId, { forceNew = false } = {}) {
     try {
       const res = await invoke('launch_app', { appId });
-      if (res && res.embedded && res.url && el.embeddedAppFrame) {
+      if (res && res.embedded && res.url && el.tabsViewport) {
         const appObj = hubState?.apps?.find((a) => a.id === appId);
         const hubUrl = res.url.includes('?') ? `${res.url}&hub=1` : `${res.url}/?hub=1`;
-        if (el.embeddedAppFrame.src !== hubUrl) {
-          el.embeddedAppFrame.src = hubUrl;
-        }
-        el.embeddedAppFrame.hidden = false;
-        if (el.embeddedBackBtn) el.embeddedBackBtn.hidden = false;
-        if (el.embeddedAppName) {
-          el.embeddedAppName.textContent = `/ ${appObj?.name || appId}`;
-          el.embeddedAppName.hidden = false;
-        }
+        openOrFocusTab({
+          appId,
+          title: appObj?.name || appId,
+          url: hubUrl,
+          forceNew,
+        });
         return;
       }
       showToast(res?.message || String(res), 2200);
@@ -568,23 +693,45 @@
     }
   }
 
-  el.embeddedBackBtn?.addEventListener('click', () => {
-    invoke('tiktok_stage_hide').catch(() => {});
-    if (el.embeddedAppFrame) {
-      // Unload cleanly so video/audio stops immediately, reloads in <50ms on next Launch
-      el.embeddedAppFrame.hidden = true;
-      el.embeddedAppFrame.src = 'about:blank';
+  el.hubHomeTab?.addEventListener('click', () => activateTab('hub'));
+  el.newTabBtn?.addEventListener('click', () => {
+    activateTab('hub');
+    activeView = 'home';
+    for (const n of document.querySelectorAll('.nav-item')) {
+      n.classList.toggle('active', n.dataset.view === 'home');
     }
-    el.embeddedBackBtn.hidden = true;
-    if (el.embeddedAppName) el.embeddedAppName.hidden = true;
+    el.libraryView.hidden = false;
+    el.settingsView.hidden = true;
+  });
+
+  // Browser tab shortcuts: Ctrl+W closes active service tab, Ctrl+1..9 switches tabs
+  window.addEventListener('keydown', (e) => {
+    if (!e.ctrlKey || e.altKey) return;
+    if ((e.key === 'w' || e.key === 'W' || e.key === 'ц' || e.key === 'Ц') && activeTabId !== 'hub') {
+      e.preventDefault();
+      closeTab(activeTabId);
+      return;
+    }
+    if (e.key >= '1' && e.key <= '9') {
+      const n = Number(e.key);
+      if (n === 1) {
+        e.preventDefault();
+        activateTab('hub');
+      } else if (openTabs[n - 2]) {
+        e.preventDefault();
+        activateTab(openTabs[n - 2].id);
+      }
+    }
   });
 
   // Bridge postMessage commands from embedded TikTok Scroller iframe to MediaSource's native tiktok_stage child webview
   window.addEventListener('message', (ev) => {
     const d = ev.data;
     if (!d || d.type !== 'tt-hub-ctrl' || typeof d.cmd !== 'string') return;
+    const activeTab = openTabs.find((t) => t.id === activeTabId);
     const cmd = d.cmd;
     if (cmd.startsWith('tiktok-show')) {
+      if (!activeTab || activeTab.appId !== 'tiktok-scroller') return;
       const q = new URLSearchParams(cmd.split('?')[1] || '');
       invoke('tiktok_stage_show', {
         x: Number(q.get('x')) || 340,
@@ -625,8 +772,10 @@
     el.progressFill.style.width = '5%';
     try {
       hubState = await invoke('install_or_update_app', { appId });
-      if (el.embeddedAppFrame) {
-        el.embeddedAppFrame.src = 'about:blank';
+      for (const tab of openTabs) {
+        if (tab.appId === appId) {
+          tab.iframe.src = tab.url;
+        }
       }
       renderAll();
       showToast('Installed / Updated successfully!', 3000);

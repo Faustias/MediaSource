@@ -9,18 +9,26 @@
   <link rel="stylesheet" href="styles.css">
 </head>
 <body>
-  <!-- Antigravity-style Custom Frameless Titlebar -->
+  <!-- Antigravity-style Custom Frameless Titlebar with Browser Tabs -->
   <header class="titlebar" id="titlebar">
     <div class="tb-left" id="tbDragLeft">
       <img class="tb-logo" src="logo.png" alt="MediaSource" width="18" height="18">
       <span class="tb-brand">MediaSource</span>
       <span class="tb-version" id="hubVersionBadge">v1.0.0</span>
-      <button type="button" class="btn btn-update-ready btn-sm tb-hub-upd" id="hubSelfUpdateBtn" hidden data-i18n="updateHubBtn">↑ Update Hub</button>
-      <button type="button" class="tb-back-btn" id="embeddedBackBtn" hidden data-i18n="backToHub">← Back to Hub</button>
-      <span class="tb-active-app" id="embeddedAppName" hidden></span>
     </div>
+
+    <div class="tab-strip" id="tabStrip" role="tablist" aria-label="Open services">
+      <button type="button" class="browser-tab hub-tab active" id="hubHomeTab" data-tab-id="hub" role="tab" aria-selected="true">
+        <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/></svg>
+        <span data-i18n="tabHub">Hub</span>
+      </button>
+      <div class="open-tabs-list" id="openTabsList"></div>
+      <button type="button" class="tab-new-btn" id="newTabBtn" title="Open another service" aria-label="Open another service">+</button>
+    </div>
+
     <div class="tb-drag-spacer" id="tbDragSpacer"></div>
     <div class="tb-right">
+      <button type="button" class="btn btn-update-ready btn-sm tb-hub-upd" id="hubSelfUpdateBtn" hidden data-i18n="updateHubBtn">↑ Update Hub</button>
       <div class="lang-pill" role="group" aria-label="Language">
         <button type="button" class="lang-btn active" data-lang="en">EN</button>
         <button type="button" class="lang-btn" data-lang="ru">RU</button>
@@ -184,8 +192,8 @@
     </main>
   </div>
 
-  <!-- Embedded App Frame (deadlock-free single-window host for local services) -->
-  <iframe class="embedded-app-frame" id="embeddedAppFrame" hidden allow="autoplay; fullscreen; clipboard-read; clipboard-write"></iframe>
+  <!-- Multi-Tab Embedded Apps Viewport (browser-style persistent tabs) -->
+  <div class="tabs-viewport" id="tabsViewport" hidden></div>
 
   <!-- Live Progress Bar Footer -->
   <div class="progress-bar-footer" id="progressFooter" hidden>
