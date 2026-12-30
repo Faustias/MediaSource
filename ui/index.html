@@ -15,6 +15,7 @@
       <img class="tb-logo" src="logo.png" alt="MediaSource" width="18" height="18">
       <span class="tb-brand">MediaSource</span>
       <span class="tb-version" id="hubVersionBadge">v1.0.0</span>
+      <button type="button" class="btn btn-update-ready btn-sm tb-hub-upd" id="hubSelfUpdateBtn" hidden data-i18n="updateHubBtn">↑ Update Hub</button>
       <button type="button" class="tb-back-btn" id="embeddedBackBtn" hidden data-i18n="backToHub">← Back to Hub</button>
       <span class="tb-active-app" id="embeddedAppName" hidden></span>
     </div>
@@ -121,6 +122,14 @@
         <h2 class="settings-heading" data-i18n="settingsTitle">Hub Settings &amp; Environment</h2>
 
         <div class="settings-card">
+          <div class="settings-row">
+            <div>
+              <div class="settings-label">MediaSource Hub</div>
+              <div class="settings-sub" id="hubUpdateStatusText">v1.0.0</div>
+            </div>
+            <button type="button" class="btn btn-secondary btn-sm" id="settingsUpdateHubBtn" data-i18n="updateHubBtn">↑ Update Hub</button>
+          </div>
+
           <div class="settings-row">
             <div>
               <div class="settings-label" data-i18n="launchInHubLabel">Launch apps inside MediaSource (single window)</div>

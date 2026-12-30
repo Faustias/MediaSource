@@ -45,7 +45,10 @@
       notInstalled: 'Not installed',
       foundInstalled: 'Installed',
       updatesChecked: 'All services are up to date!',
-      updatesFoundCount: 'Updates available for {n} service(s)!',
+      updatesFoundCount: 'Updates available ({n})!',
+      updateHubBtn: '↑ Update MediaSource',
+      hubUpToDate: 'MediaSource is up to date',
+      hubUpdateAvail: 'New MediaSource build available!',
       appsDesc: {
         'tiktok-scroller': {
           desc: 'Zero-lag TikTok Collection Scroller with DoomScroll PiP overlay, Lock & Dynamic Opacity, Grid View, Photo Carousels, and Account Sync.',
@@ -106,6 +109,9 @@
       foundInstalled: 'Установлено',
       updatesChecked: 'Все сервисы обновлены до последней версии!',
       updatesFoundCount: 'Доступны обновления ({n})!',
+      updateHubBtn: '↑ Обновить MediaSource',
+      hubUpToDate: 'MediaSource обновлен до последней версии',
+      hubUpdateAvail: 'Доступна новая сборка MediaSource!',
       appsDesc: {
         'tiktok-scroller': {
           desc: 'Быстрый просмотрщик коллекций TikTok без лагов с DoomScroll PiP, режимом Lock, Dynamic Opacity, сеткой превью и синхронизацией аккаунта.',
@@ -215,6 +221,9 @@
 
   const el = {
     hubVersionBadge: document.getElementById('hubVersionBadge'),
+    hubSelfUpdateBtn: document.getElementById('hubSelfUpdateBtn'),
+    settingsUpdateHubBtn: document.getElementById('settingsUpdateHubBtn'),
+    hubUpdateStatusText: document.getElementById('hubUpdateStatusText'),
     embeddedBackBtn: document.getElementById('embeddedBackBtn'),
     embeddedAppName: document.getElementById('embeddedAppName'),
     embeddedAppFrame: document.getElementById('embeddedAppFrame'),
@@ -482,10 +491,22 @@
       for (const app of notInstalledList) el.notInstalledGrid.appendChild(buildAppCard(app));
     }
 
-    const anyUpdate = hubState.apps.some((a) => a.updateAvailable);
+    const anyUpdate = Boolean(hubState.hubUpdateAvailable) || hubState.apps.some((a) => a.updateAvailable);
     if (el.checkUpdatesBtn) {
       el.checkUpdatesBtn.classList.toggle('btn-update-ready', anyUpdate);
       el.checkUpdatesBtn.classList.toggle('btn-secondary', !anyUpdate);
+    }
+    if (el.hubSelfUpdateBtn) {
+      el.hubSelfUpdateBtn.hidden = !hubState.hubUpdateAvailable;
+    }
+    if (el.settingsUpdateHubBtn) {
+      el.settingsUpdateHubBtn.classList.toggle('btn-update-ready', Boolean(hubState.hubUpdateAvailable));
+      el.settingsUpdateHubBtn.classList.toggle('btn-secondary', !hubState.hubUpdateAvailable);
+    }
+    if (el.hubUpdateStatusText) {
+      el.hubUpdateStatusText.textContent = hubState.hubUpdateAvailable
+        ? `${t('hubUpdateAvail')} (v${hubState.hubVersion})`
+        : `v${hubState.hubVersion} - ${t('hubUpToDate')}`;
     }
   }
 
@@ -649,6 +670,22 @@
     }
   });
 
+  async function handleSelfUpdateHub() {
+    el.progressFooter.hidden = false;
+    el.progressText.textContent = 'Updating MediaSource...';
+    el.progressPct.textContent = '10%';
+    el.progressFill.style.width = '10%';
+    try {
+      await invoke('self_update_hub');
+    } catch (err) {
+      showToast(String(err), 4500);
+      el.progressFooter.hidden = true;
+    }
+  }
+
+  el.hubSelfUpdateBtn?.addEventListener('click', handleSelfUpdateHub);
+  el.settingsUpdateHubBtn?.addEventListener('click', handleSelfUpdateHub);
+
   // Settings & Updates
   document.getElementById('checkUpdatesBtn')?.addEventListener('click', async (e) => {
     const btn = e.currentTarget;
@@ -657,7 +694,9 @@
     try {
       hubState = await invoke('check_all_updates');
       renderAll();
-      const updCount = (hubState?.apps || []).filter((a) => a.updateAvailable).length;
+      const updCount =
+        (hubState?.hubUpdateAvailable ? 1 : 0) +
+        (hubState?.apps || []).filter((a) => a.updateAvailable).length;
       showToast(
         updCount > 0 ? t('updatesFoundCount').replace('{n}', String(updCount)) : t('updatesChecked'),
         3200

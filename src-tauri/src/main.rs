@@ -27,6 +27,8 @@ struct HubConfig {
     onboarding_done: bool,
     #[serde(default = "default_true")]
     launch_in_hub: bool,
+    #[serde(default)]
+    hub_asset_updated_at: Option<String>,
 }
 
 impl Default for HubConfig {
@@ -34,6 +36,7 @@ impl Default for HubConfig {
         Self {
             onboarding_done: false,
             launch_in_hub: true,
+            hub_asset_updated_at: None,
         }
     }
 }
@@ -67,6 +70,8 @@ struct AppEntry {
 #[serde(rename_all = "camelCase")]
 struct HubState {
     hub_version: String,
+    hub_update_available: bool,
+    hub_latest_updated_at: Option<String>,
     hub_root: String,
     apps_dir: String,
     onboarding_done: bool,
@@ -366,10 +371,42 @@ fn build_apps_catalog(check_remote: bool) -> Vec<AppEntry> {
     ]
 }
 
+fn check_hub_remote_release() -> Option<String> {
+    let url = "https://api.github.com/repos/Faustias/MediaSource/releases/latest";
+    let resp = ureq::get(url)
+        .set("User-Agent", "MediaSource-Hub")
+        .timeout(Duration::from_secs(6))
+        .call()
+        .ok()?;
+    let val: serde_json::Value = resp.into_json().ok()?;
+    let assets = val.get("assets")?.as_array()?;
+    for a in assets {
+        if a.get("name").and_then(|v| v.as_str()) == Some("MediaSource.exe") {
+            if let Some(u) = a.get("updated_at").and_then(|v| v.as_str()) {
+                return Some(u.to_string());
+            }
+        }
+    }
+    None
+}
+
 fn build_hub_state(check_remote: bool) -> HubState {
     let cfg = load_config();
+    let mut hub_update_available = false;
+    let mut hub_latest_updated_at = None;
+    if check_remote {
+        if let Some(remote_ts) = check_hub_remote_release() {
+            hub_latest_updated_at = Some(remote_ts.clone());
+            hub_update_available = match &cfg.hub_asset_updated_at {
+                Some(saved) => saved != &remote_ts,
+                None => true,
+            };
+        }
+    }
     HubState {
         hub_version: HUB_VERSION.to_string(),
+        hub_update_available,
+        hub_latest_updated_at,
         hub_root: hub_root_dir().to_string_lossy().to_string(),
         apps_dir: apps_dir().to_string_lossy().to_string(),
         onboarding_done: cfg.onboarding_done,
@@ -377,6 +414,62 @@ fn build_hub_state(check_remote: bool) -> HubState {
         prereqs: check_prereqs(),
         apps: build_apps_catalog(check_remote),
     }
+}
+
+#[tauri::command]
+async fn self_update_hub(app: AppHandle) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let emit_prog = |pct: u8, msg: &str| {
+            let _ = app.emit(
+                "hub-progress",
+                ProgressEvent {
+                    app_id: "media-source".to_string(),
+                    percent: pct,
+                    message: msg.to_string(),
+                },
+            );
+        };
+
+        emit_prog(15, "Checking latest MediaSource release...");
+        let remote_ts = check_hub_remote_release();
+        let exe_path = std::env::current_exe().map_err(|e| e.to_string())?;
+        let tmp_path = exe_path.with_extension("exe.new");
+        let old_path = exe_path.with_extension("exe.old");
+
+        emit_prog(40, "Downloading MediaSource.exe...");
+        let dl_url = "https://github.com/Faustias/MediaSource/releases/latest/download/MediaSource.exe";
+        let ps = format!(
+            "$ErrorActionPreference='Stop'; Invoke-WebRequest -UseBasicParsing -Uri '{}' -OutFile '{}' -TimeoutSec 90",
+            dl_url,
+            tmp_path.to_string_lossy().replace('\'', "''")
+        );
+        run_hidden_cmd("powershell", &["-NoProfile", "-Command", &ps], None)?;
+
+        if !tmp_path.exists() {
+            return Err("Downloaded MediaSource.exe.new not found.".to_string());
+        }
+
+        emit_prog(85, "Applying update & restarting MediaSource...");
+        let _ = fs::remove_file(&old_path);
+        fs::rename(&exe_path, &old_path).map_err(|e| format!("Failed to rename running exe: {}", e))?;
+        if let Err(e) = fs::rename(&tmp_path, &exe_path) {
+            let _ = fs::rename(&old_path, &exe_path);
+            return Err(format!("Failed to move new exe into place: {}", e));
+        }
+
+        let mut cfg = load_config();
+        if let Some(ts) = remote_ts {
+            cfg.hub_asset_updated_at = Some(ts);
+            save_config(&cfg);
+        }
+
+        emit_prog(100, "Restarting MediaSource...");
+        let _ = Command::new(&exe_path).spawn();
+        thread::sleep(Duration::from_millis(250));
+        std::process::exit(0);
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
@@ -711,6 +804,7 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             get_hub_state,
             check_all_updates,
+            self_update_hub,
             set_onboarding_done,
             set_launch_in_hub,
             install_or_update_app,
