@@ -1,0 +1,46 @@
+name: Build MediaSource Hub (Windows)
+
+on:
+  push:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Rust stable
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Rust dependencies
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri -> target
+
+      - name: Build MediaSource.exe
+        working-directory: src-tauri
+        run: cargo build --release
+
+      - name: Rename release binary
+        shell: pwsh
+        run: Copy-Item "src-tauri/target/release/media-source.exe" "MediaSource.exe" -Force
+
+      - name: Upload Build Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: MediaSource-windows-x64
+          path: MediaSource.exe
+
+      - name: Publish to GitHub Release v1.0.0
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v1.0.0
+          name: MediaSource Hub v1.0.0
+          files: MediaSource.exe
+          make_latest: true

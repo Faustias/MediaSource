@@ -1,0 +1,16 @@
+# Portable installed apps & user config
+apps/
+hub-config.json
+*.log
+
+# Rust build artifacts
+src-tauri/target/
+src-tauri/Cargo.lock
+MediaSource.exe
+
+# OS & editor files
+.DS_Store
+Thumbs.db
+desktop.ini
+.vscode/
+.idea/

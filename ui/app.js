@@ -1,0 +1,561 @@
+'use strict';
+
+(() => {
+  const invoke = (cmd, args = {}) => {
+    if (window.__TAURI__?.core?.invoke) {
+      return window.__TAURI__.core.invoke(cmd, args);
+    }
+    return Promise.reject(new Error('Tauri runtime not available'));
+  };
+
+  const I18N = {
+    en: {
+      welcomeTitle: 'Welcome to MediaSource',
+      welcomeSub: 'Your unified Rust launcher for media overlays and real-time watch & listen parties.',
+      welcomeSkip: 'Skip to Launcher',
+      welcomeInstall: 'Install Selected & Continue',
+      navHome: 'Library',
+      navInstalled: 'Installed',
+      navSettings: 'Settings',
+      checkUpdates: 'Check updates',
+      checking: 'Checking...',
+      allServices: 'MediaSource Services',
+      installedServices: 'Installed Services',
+      settingsTitle: 'Hub Settings & Environment',
+      appsDirLabel: 'Portable Apps Folder',
+      openFolder: 'Open Folder',
+      installUpdate: 'Install / Update',
+      onboardingLabel: 'Welcome Setup Screen',
+      onboardingSub: 'Show the first-run service installer again.',
+      openWelcome: 'Open Welcome',
+      badgeInstalled: 'Installed',
+      badgeExternal: 'Linked Local',
+      badgeUpdate: 'Update Available',
+      badgeAvailable: 'Available',
+      badgeSoon: 'Coming Soon',
+      btnLaunch: 'Launch',
+      btnInstall: 'Install',
+      btnUpdate: 'Update',
+      btnUninstall: 'Uninstall',
+      btnComingSoon: 'In Development',
+      notInstalled: 'Not installed',
+      foundInstalled: 'Installed',
+      updatesChecked: 'Update check complete',
+      appsDesc: {
+        'tiktok-scroller': {
+          desc: 'Zero-lag TikTok Collection Scroller with DoomScroll PiP overlay, Lock & Dynamic Opacity, Grid View, Photo Carousels, and Account Sync.',
+          tags: ['Collections', 'DoomScroll PiP', 'Dynamic Opacity', 'Account Sync'],
+          icon: 'TT',
+        },
+        'youtube-pip': {
+          desc: 'Borderless YouTube PiP overlay with embedded feed, instant search, Lock mode, and global hotkeys for multitasking & gaming.',
+          tags: ['YouTube PiP', 'Embedded Feed', 'Search', 'Hotkeys'],
+          icon: 'YT',
+        },
+        'watch-together': {
+          desc: 'Watch movies and TV series with a friend in real time with frame-accurate sync, private rooms, and clean dark cinema UI.',
+          tags: ['Movies & Series', 'Real-Time Sync', 'Private Rooms'],
+          icon: 'WT',
+        },
+        'listen-together': {
+          desc: 'Listen to music together with a friend in real time with synchronized playback, shared queue, and lightweight mini-player.',
+          tags: ['Music Sync', 'Shared Queue', 'Mini Overlay'],
+          icon: 'LT',
+        },
+      },
+    },
+    ru: {
+      welcomeTitle: 'Добро пожаловать в MediaSource',
+      welcomeSub: 'Единый Rust-лаунчер для медиа-оверлеев и совместного просмотра фильмов и музыки с друзьями.',
+      welcomeSkip: 'Перейти в лаунчер',
+      welcomeInstall: 'Установить выбранное',
+      navHome: 'Библиотека',
+      navInstalled: 'Установленные',
+      navSettings: 'Настройки',
+      checkUpdates: 'Проверить обновления',
+      checking: 'Проверка...',
+      allServices: 'Сервисы MediaSource',
+      installedServices: 'Установленные сервисы',
+      settingsTitle: 'Настройки хаба и окружения',
+      appsDirLabel: 'Портативная папка приложений',
+      openFolder: 'Открыть папку',
+      installUpdate: 'Установить / Обновить',
+      onboardingLabel: 'Приветственный экран',
+      onboardingSub: 'Показать стартовое окно выбора и установки сервисов заново.',
+      openWelcome: 'Открыть приветствие',
+      badgeInstalled: 'Установлено',
+      badgeExternal: 'Подхвачено локально',
+      badgeUpdate: 'Доступно обновление',
+      badgeAvailable: 'Доступно',
+      badgeSoon: 'Скоро',
+      btnLaunch: 'Запустить',
+      btnInstall: 'Скачать и установить',
+      btnUpdate: 'Обновить',
+      btnUninstall: 'Удалить',
+      btnComingSoon: 'В разработке',
+      notInstalled: 'Не установлено',
+      foundInstalled: 'Установлено',
+      updatesChecked: 'Проверка обновлений завершена',
+      appsDesc: {
+        'tiktok-scroller': {
+          desc: 'Быстрый просмотрщик коллекций TikTok без лагов с DoomScroll PiP, режимом Lock, Dynamic Opacity, сеткой превью и синхронизацией аккаунта.',
+          tags: ['Коллекции', 'DoomScroll PiP', 'Dynamic Opacity', 'Аккаунт TikTok'],
+          icon: 'TT',
+        },
+        'youtube-pip': {
+          desc: 'Безрамочный PiP-оверлей для YouTube со встроенной лентой, поиском внутри приложения, режимом Lock и глобальными биндами.',
+          tags: ['YouTube PiP', 'Встроенная лента', 'Поиск', 'Бинды'],
+          icon: 'YT',
+        },
+        'watch-together': {
+          desc: 'Совместный просмотр фильмов и сериалов с другом в реальном времени: точная синхронизация, приватные комнаты и темный кинотеатр.',
+          tags: ['Фильмы и сериалы', 'Синхронизация', 'Приватные комнаты'],
+          icon: 'WT',
+        },
+        'listen-together': {
+          desc: 'Совместное прослушивание музыки с другом в реальном времени: общая очередь треков, синхронное воспроизведение и мини-плеер.',
+          tags: ['Музыка вместе', 'Общая очередь', 'Мини-плеер'],
+          icon: 'LT',
+        },
+      },
+    },
+  };
+
+  let lang = localStorage.getItem('ms_lang') === 'ru' ? 'ru' : 'en';
+  let hubState = null;
+  let activeView = 'home';
+  let selectedAppId = 'tiktok-scroller';
+
+  const t = (key) => I18N[lang][key] ?? I18N.en[key] ?? key;
+
+  const el = {
+    hubVersionBadge: document.getElementById('hubVersionBadge'),
+    welcomeView: document.getElementById('welcomeView'),
+    welcomeAppList: document.getElementById('welcomeAppList'),
+    welcomeSkipBtn: document.getElementById('welcomeSkipBtn'),
+    welcomeInstallBtn: document.getElementById('welcomeInstallBtn'),
+    libraryView: document.getElementById('libraryView'),
+    settingsView: document.getElementById('settingsView'),
+    heroGlow: document.getElementById('heroGlow'),
+    heroBadges: document.getElementById('heroBadges'),
+    heroTitle: document.getElementById('heroTitle'),
+    heroDesc: document.getElementById('heroDesc'),
+    heroTags: document.getElementById('heroTags'),
+    heroActions: document.getElementById('heroActions'),
+    appsSectionTitle: document.getElementById('appsSectionTitle'),
+    appsCountMeta: document.getElementById('appsCountMeta'),
+    appsGrid: document.getElementById('appsGrid'),
+    appsDirPath: document.getElementById('appsDirPath'),
+    prereqNodeStatus: document.getElementById('prereqNodeStatus'),
+    prereqYtDlpStatus: document.getElementById('prereqYtDlpStatus'),
+    progressFooter: document.getElementById('progressFooter'),
+    progressText: document.getElementById('progressText'),
+    progressPct: document.getElementById('progressPct'),
+    progressFill: document.getElementById('progressFill'),
+    toast: document.getElementById('toast'),
+  };
+
+  let toastTimer = null;
+  function showToast(msg, ms = 2800) {
+    el.toast.textContent = msg;
+    el.toast.hidden = false;
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => { el.toast.hidden = true; }, ms);
+  }
+
+  function applyI18n() {
+    document.documentElement.lang = lang;
+    for (const node of document.querySelectorAll('[data-i18n]')) {
+      const k = node.getAttribute('data-i18n');
+      if (k) node.textContent = t(k);
+    }
+    for (const b of document.querySelectorAll('.lang-btn')) {
+      b.classList.toggle('active', b.dataset.lang === lang);
+    }
+    if (hubState) renderAll();
+  }
+
+  function renderWelcome() {
+    if (!hubState) return;
+    el.welcomeView.hidden = Boolean(hubState.onboardingDone);
+    if (hubState.onboardingDone) return;
+
+    el.welcomeAppList.innerHTML = '';
+    for (const app of hubState.apps) {
+      const meta = I18N[lang].appsDesc[app.id] || { desc: '', icon: 'MS' };
+      const row = document.createElement('label');
+      row.className = 'welcome-row';
+
+      const left = document.createElement('div');
+      left.className = 'welcome-row-left';
+
+      const cb = document.createElement('input');
+      cb.type = 'checkbox';
+      cb.dataset.welcomeApp = app.id;
+      cb.disabled = app.status !== 'available' || app.installed;
+      cb.checked = app.status === 'available' && !app.installed;
+
+      const info = document.createElement('div');
+      const title = document.createElement('div');
+      title.style.fontWeight = '700';
+      title.style.fontSize = '13.5px';
+      title.textContent = app.name;
+      const desc = document.createElement('div');
+      desc.style.fontSize = '12px';
+      desc.style.color = 'var(--text-secondary)';
+      desc.textContent = meta.desc;
+      info.append(title, desc);
+      left.append(cb, info);
+
+      const pill = document.createElement('span');
+      pill.className = 'pill ' + (app.installed ? 'ready' : (app.status === 'available' ? 'update' : 'soon'));
+      pill.textContent = app.installed ? t('badgeInstalled') : (app.status === 'available' ? t('badgeAvailable') : t('badgeSoon'));
+
+      row.append(left, pill);
+      el.welcomeAppList.appendChild(row);
+    }
+  }
+
+  function renderHero() {
+    if (!hubState) return;
+    const app = hubState.apps.find((a) => a.id === selectedAppId) || hubState.apps[0];
+    if (!app) return;
+    const meta = I18N[lang].appsDesc[app.id] || { desc: '', tags: [] };
+
+    el.heroGlow.style.background = `radial-gradient(circle, ${app.accent}44, transparent 70%)`;
+    el.heroTitle.textContent = app.name;
+    el.heroDesc.textContent = meta.desc;
+
+    el.heroBadges.innerHTML = '';
+    if (app.installed) {
+      const b = document.createElement('span');
+      b.className = 'pill ready';
+      b.textContent = app.externalLink ? t('badgeExternal') : t('badgeInstalled');
+      el.heroBadges.appendChild(b);
+      if (app.installedVersion) {
+        const v = document.createElement('span');
+        v.className = 'pill';
+        v.textContent = `v${app.installedVersion}`;
+        el.heroBadges.appendChild(v);
+      }
+      if (app.updateAvailable && app.latestVersion) {
+        const u = document.createElement('span');
+        u.className = 'pill update';
+        u.textContent = `${t('badgeUpdate')} (v${app.latestVersion})`;
+        el.heroBadges.appendChild(u);
+      }
+    } else {
+      const b = document.createElement('span');
+      b.className = 'pill ' + (app.status === 'available' ? 'update' : 'soon');
+      b.textContent = app.status === 'available' ? t('badgeAvailable') : t('badgeSoon');
+      el.heroBadges.appendChild(b);
+    }
+
+    el.heroTags.innerHTML = '';
+    for (const tg of (meta.tags || [])) {
+      const s = document.createElement('span');
+      s.className = 'tag';
+      s.textContent = tg;
+      el.heroTags.appendChild(s);
+    }
+
+    el.heroActions.innerHTML = '';
+    if (app.status === 'coming_soon') {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'btn btn-secondary';
+      btn.disabled = true;
+      btn.textContent = t('btnComingSoon');
+      el.heroActions.appendChild(btn);
+      return;
+    }
+
+    if (app.installed) {
+      const launchBtn = document.createElement('button');
+      launchBtn.type = 'button';
+      launchBtn.className = 'btn btn-primary';
+      launchBtn.textContent = `▶ ${t('btnLaunch')}`;
+      launchBtn.onclick = () => handleLaunch(app.id);
+      el.heroActions.appendChild(launchBtn);
+
+      const updBtn = document.createElement('button');
+      updBtn.type = 'button';
+      updBtn.className = 'btn btn-secondary';
+      updBtn.textContent = t('btnUpdate');
+      updBtn.onclick = () => handleInstallOrUpdate(app.id);
+      el.heroActions.appendChild(updBtn);
+
+      const folderBtn = document.createElement('button');
+      folderBtn.type = 'button';
+      folderBtn.className = 'btn btn-secondary';
+      folderBtn.textContent = t('openFolder');
+      folderBtn.onclick = () => invoke('open_app_folder', { appId: app.id }).catch((e) => showToast(String(e)));
+      el.heroActions.appendChild(folderBtn);
+
+      if (!app.externalLink) {
+        const delBtn = document.createElement('button');
+        delBtn.type = 'button';
+        delBtn.className = 'btn btn-danger';
+        delBtn.textContent = t('btnUninstall');
+        delBtn.onclick = () => handleUninstall(app.id);
+        el.heroActions.appendChild(delBtn);
+      }
+    } else {
+      const instBtn = document.createElement('button');
+      instBtn.type = 'button';
+      instBtn.className = 'btn btn-primary';
+      instBtn.textContent = t('btnInstall');
+      instBtn.onclick = () => handleInstallOrUpdate(app.id);
+      el.heroActions.appendChild(instBtn);
+    }
+  }
+
+  function renderGrid() {
+    if (!hubState) return;
+    const list = activeView === 'installed'
+      ? hubState.apps.filter((a) => a.installed)
+      : hubState.apps;
+
+    el.appsSectionTitle.textContent = activeView === 'installed' ? t('installedServices') : t('allServices');
+    el.appsCountMeta.textContent = `${list.length}`;
+    el.appsGrid.innerHTML = '';
+
+    for (const app of list) {
+      const meta = I18N[lang].appsDesc[app.id] || { desc: '', icon: 'MS' };
+      const card = document.createElement('div');
+      card.className = 'app-card' + (app.id === selectedAppId ? ' selected' : '');
+      card.style.setProperty('--card-accent', app.accent);
+      card.onclick = () => {
+        selectedAppId = app.id;
+        renderHero();
+        renderGrid();
+      };
+
+      const top = document.createElement('div');
+      top.className = 'app-card-top';
+      const ico = document.createElement('div');
+      ico.className = 'app-icon-box';
+      ico.textContent = meta.icon;
+      const badge = document.createElement('span');
+      badge.className = 'pill ' + (app.installed ? 'ready' : (app.status === 'available' ? 'update' : 'soon'));
+      badge.textContent = app.installed ? t('badgeInstalled') : (app.status === 'available' ? t('badgeAvailable') : t('badgeSoon'));
+      top.append(ico, badge);
+
+      const title = document.createElement('div');
+      title.className = 'app-card-title';
+      title.textContent = app.name;
+
+      const desc = document.createElement('div');
+      desc.className = 'app-card-desc';
+      desc.textContent = meta.desc;
+
+      const foot = document.createElement('div');
+      foot.className = 'app-card-footer';
+      const ver = document.createElement('span');
+      ver.textContent = app.installedVersion ? `v${app.installedVersion}` : (app.status === 'available' ? t('notInstalled') : t('badgeSoon'));
+      foot.appendChild(ver);
+
+      if (app.installed) {
+        const quickBtn = document.createElement('button');
+        quickBtn.type = 'button';
+        quickBtn.className = 'btn btn-primary btn-sm';
+        quickBtn.textContent = t('btnLaunch');
+        quickBtn.onclick = (e) => {
+          e.stopPropagation();
+          handleLaunch(app.id);
+        };
+        foot.appendChild(quickBtn);
+      }
+
+      card.append(top, title, desc, foot);
+      el.appsGrid.appendChild(card);
+    }
+  }
+
+  function renderSettings() {
+    if (!hubState) return;
+    el.hubVersionBadge.textContent = `v${hubState.hubVersion}`;
+    el.appsDirPath.textContent = hubState.appsDir;
+    el.prereqNodeStatus.textContent = hubState.prereqs?.nodeVersion
+      ? `${t('foundInstalled')}: ${hubState.prereqs.nodeVersion}`
+      : t('notInstalled');
+    el.prereqYtDlpStatus.textContent = hubState.prereqs?.ytdlpVersion
+      ? `${t('foundInstalled')}: ${hubState.prereqs.ytdlpVersion}`
+      : t('notInstalled');
+  }
+
+  function renderAll() {
+    renderWelcome();
+    renderHero();
+    renderGrid();
+    renderSettings();
+  }
+
+  async function handleLaunch(appId) {
+    try {
+      const msg = await invoke('launch_app', { appId });
+      showToast(msg, 2200);
+    } catch (err) {
+      showToast(String(err), 4000);
+    }
+  }
+
+  async function handleInstallOrUpdate(appId) {
+    el.progressFooter.hidden = false;
+    el.progressText.textContent = 'Starting...';
+    el.progressPct.textContent = '5%';
+    el.progressFill.style.width = '5%';
+    try {
+      hubState = await invoke('install_or_update_app', { appId });
+      renderAll();
+      showToast('Installed / Updated successfully!', 3000);
+    } catch (err) {
+      showToast(String(err), 4500);
+    } finally {
+      setTimeout(() => { el.progressFooter.hidden = true; }, 700);
+    }
+  }
+
+  async function handleUninstall(appId) {
+    try {
+      hubState = await invoke('uninstall_app', { appId });
+      renderAll();
+      showToast('Removed.', 2500);
+    } catch (err) {
+      showToast(String(err), 4500);
+    }
+  }
+
+  // Titlebar drag & controls
+  for (const d of [document.getElementById('tbDragLeft'), document.getElementById('tbDragSpacer')]) {
+    d?.addEventListener('mousedown', (e) => { if (e.button === 0) invoke('win_drag').catch(() => {}); });
+    d?.addEventListener('dblclick', () => invoke('win_toggle_maximize').catch(() => {}));
+  }
+  document.getElementById('winMinBtn')?.addEventListener('click', () => invoke('win_minimize').catch(() => {}));
+  document.getElementById('winMaxBtn')?.addEventListener('click', () => invoke('win_toggle_maximize').catch(() => {}));
+  document.getElementById('winCloseBtn')?.addEventListener('click', () => invoke('win_close').catch(() => {}));
+
+  // Language switcher
+  for (const b of document.querySelectorAll('.lang-btn')) {
+    b.addEventListener('click', () => {
+      lang = b.dataset.lang === 'ru' ? 'ru' : 'en';
+      localStorage.setItem('ms_lang', lang);
+      applyI18n();
+    });
+  }
+
+  // Sidebar navigation
+  for (const navBtn of document.querySelectorAll('.nav-item')) {
+    navBtn.addEventListener('click', () => {
+      activeView = navBtn.dataset.view || 'home';
+      for (const n of document.querySelectorAll('.nav-item')) {
+        n.classList.toggle('active', n.dataset.view === activeView);
+      }
+      el.libraryView.hidden = activeView === 'settings';
+      el.settingsView.hidden = activeView !== 'settings';
+      renderGrid();
+    });
+  }
+
+  // Welcome buttons
+  el.welcomeSkipBtn?.addEventListener('click', async () => {
+    hubState = await invoke('set_onboarding_done', { done: true });
+    renderAll();
+  });
+
+  el.welcomeInstallBtn?.addEventListener('click', async () => {
+    const checked = Array.from(el.welcomeAppList.querySelectorAll('input[type="checkbox"]:checked'))
+      .map((cb) => cb.dataset.welcomeApp)
+      .filter(Boolean);
+    hubState = await invoke('set_onboarding_done', { done: true });
+    renderAll();
+    for (const id of checked) {
+      await handleInstallOrUpdate(id);
+    }
+  });
+
+  // Settings & Updates
+  document.getElementById('checkUpdatesBtn')?.addEventListener('click', async (e) => {
+    const btn = e.currentTarget;
+    btn.disabled = true;
+    btn.textContent = t('checking');
+    try {
+      hubState = await invoke('check_all_updates');
+      renderAll();
+      showToast(t('updatesChecked'), 2400);
+    } catch (err) {
+      showToast(String(err), 3500);
+    } finally {
+      btn.disabled = false;
+      btn.textContent = t('checkUpdates');
+    }
+  });
+
+  document.getElementById('openAppsDirBtn')?.addEventListener('click', () => {
+    invoke('open_app_folder', { appId: '' }).catch((e) => showToast(String(e)));
+  });
+
+  document.getElementById('installNodeBtn')?.addEventListener('click', async (e) => {
+    e.currentTarget.disabled = true;
+    showToast('Installing Node.js via winget...', 3000);
+    try {
+      hubState = await invoke('install_prerequisite', { tool: 'nodejs' });
+      renderSettings();
+    } finally {
+      e.currentTarget.disabled = false;
+    }
+  });
+
+  document.getElementById('installYtDlpBtn')?.addEventListener('click', async (e) => {
+    e.currentTarget.disabled = true;
+    showToast('Installing yt-dlp via winget...', 3000);
+    try {
+      hubState = await invoke('install_prerequisite', { tool: 'ytdlp' });
+      renderSettings();
+    } finally {
+      e.currentTarget.disabled = false;
+    }
+  });
+
+  document.getElementById('reopenWelcomeBtn')?.addEventListener('click', async () => {
+    hubState = await invoke('set_onboarding_done', { done: false });
+    renderAll();
+  });
+
+  // Listen to Rust progress events
+  if (window.__TAURI__?.event?.listen) {
+    window.__TAURI__.event.listen('hub-progress', (ev) => {
+      const p = ev.payload || {};
+      el.progressFooter.hidden = false;
+      if (p.message) el.progressText.textContent = p.message;
+      if (typeof p.percent === 'number') {
+        el.progressPct.textContent = `${p.percent}%`;
+        el.progressFill.style.width = `${p.percent}%`;
+      }
+    });
+  }
+
+  // Initial load
+  applyI18n();
+  invoke('get_hub_state')
+    .then((st) => {
+      hubState = st;
+      renderAll();
+    })
+    .catch(() => {
+      // Preview fallback outside Tauri
+      hubState = {
+        hubVersion: '1.0.0',
+        appsDir: 'apps/',
+        onboardingDone: false,
+        prereqs: { nodeVersion: null, ytdlpVersion: null },
+        apps: [
+          { id: 'tiktok-scroller', name: 'TikTok Scroller', status: 'available', accent: '#fe2c55', installed: false },
+          { id: 'youtube-pip', name: 'YouTube PiP & Feed', status: 'coming_soon', accent: '#ff3b30', installed: false },
+          { id: 'watch-together', name: 'Watch Together', status: 'coming_soon', accent: '#7c5cff', installed: false },
+          { id: 'listen-together', name: 'Listen Together', status: 'coming_soon', accent: '#25f4ee', installed: false },
+        ],
+      };
+      renderAll();
+    });
+})();

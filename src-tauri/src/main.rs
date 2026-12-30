@@ -1,0 +1,567 @@
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
+use serde::{Deserialize, Serialize};
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use tauri::{AppHandle, Emitter, Manager, WebviewUrl, WebviewWindowBuilder};
+
+#[cfg(windows)]
+use std::os::windows::process::CommandExt;
+
+#[cfg(windows)]
+const CREATE_NO_WINDOW: u32 = 0x08000000;
+
+const HUB_VERSION: &str = "1.0.0";
+
+#[derive(Debug, Serialize, Deserialize, Default, Clone)]
+#[serde(rename_all = "camelCase")]
+struct HubConfig {
+    onboarding_done: bool,
+}
+
+#[derive(Debug, Serialize, Clone)]
+#[serde(rename_all = "camelCase")]
+struct PrereqStatus {
+    node_version: Option<String>,
+    ytdlp_version: Option<String>,
+}
+
+#[derive(Debug, Serialize, Clone)]
+#[serde(rename_all = "camelCase")]
+struct AppEntry {
+    id: String,
+    name: String,
+    category: String,
+    status: String, // "available" | "coming_soon"
+    repo: Option<String>,
+    accent: String,
+    installed: bool,
+    external_link: bool,
+    install_path: Option<String>,
+    installed_version: Option<String>,
+    latest_version: Option<String>,
+    update_available: bool,
+    rust_pip_ready: bool,
+}
+
+#[derive(Debug, Serialize, Clone)]
+#[serde(rename_all = "camelCase")]
+struct HubState {
+    hub_version: String,
+    hub_root: String,
+    apps_dir: String,
+    onboarding_done: bool,
+    prereqs: PrereqStatus,
+    apps: Vec<AppEntry>,
+}
+
+#[derive(Debug, Serialize, Clone)]
+#[serde(rename_all = "camelCase")]
+struct ProgressEvent {
+    app_id: String,
+    percent: u8,
+    message: String,
+}
+
+fn hub_root_dir() -> PathBuf {
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(dir) = exe.parent() {
+            // If running from target/debug or target/release during dev, step up to project root
+            if dir.ends_with("target\\debug")
+                || dir.ends_with("target\\release")
+                || dir.ends_with("target/debug")
+                || dir.ends_with("target/release")
+            {
+                if let Some(root) = dir.parent().and_then(|p| p.parent()).and_then(|p| p.parent()) {
+                    return root.to_path_buf();
+                }
+            }
+            return dir.to_path_buf();
+        }
+    }
+    std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."))
+}
+
+fn apps_dir() -> PathBuf {
+    let p = hub_root_dir().join("apps");
+    let _ = fs::create_dir_all(&p);
+    p
+}
+
+fn config_path() -> PathBuf {
+    hub_root_dir().join("hub-config.json")
+}
+
+fn load_config() -> HubConfig {
+    if let Ok(raw) = fs::read_to_string(config_path()) {
+        if let Ok(cfg) = serde_json::from_str::<HubConfig>(&raw) {
+            return cfg;
+        }
+    }
+    HubConfig::default()
+}
+
+fn save_config(cfg: &HubConfig) {
+    if let Ok(txt) = serde_json::to_string_pretty(cfg) {
+        let _ = fs::write(config_path(), txt);
+    }
+}
+
+fn run_hidden_cmd(program: &str, args: &[&str], cwd: Option<&Path>) -> Result<String, String> {
+    let mut cmd = Command::new(program);
+    cmd.args(args);
+    if let Some(dir) = cwd {
+        cmd.current_dir(dir);
+    }
+    #[cfg(windows)]
+    {
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+    let out = cmd.output().map_err(|e| e.to_string())?;
+    let stdout = String::from_utf8_lossy(&out.stdout).trim().to_string();
+    let stderr = String::from_utf8_lossy(&out.stderr).trim().to_string();
+    if out.status.success() {
+        Ok(stdout)
+    } else {
+        Err(if !stderr.is_empty() { stderr } else { stdout })
+    }
+}
+
+fn check_prereqs() -> PrereqStatus {
+    let node_version = run_hidden_cmd("node", &["-v"], None)
+        .ok()
+        .and_then(|s| s.lines().next().map(|l| l.trim().to_string()))
+        .filter(|s| !s.is_empty());
+    let ytdlp_version = run_hidden_cmd("yt-dlp", &["--version"], None)
+        .ok()
+        .and_then(|s| s.lines().next().map(|l| l.trim().to_string()))
+        .filter(|s| !s.is_empty());
+    PrereqStatus {
+        node_version,
+        ytdlp_version,
+    }
+}
+
+fn read_package_version(dir: &Path) -> Option<String> {
+    let raw = fs::read_to_string(dir.join("package.json")).ok()?;
+    let val: serde_json::Value = serde_json::from_str(&raw).ok()?;
+    val.get("version")
+        .and_then(|v| v.as_str())
+        .map(|s| s.trim().trim_start_matches('v').to_string())
+}
+
+fn compare_semver(a: &str, b: &str) -> i32 {
+    let pa: Vec<u32> = a
+        .trim_start_matches('v')
+        .split('.')
+        .map(|x| x.parse::<u32>().unwrap_or(0))
+        .collect();
+    let pb: Vec<u32> = b
+        .trim_start_matches('v')
+        .split('.')
+        .map(|x| x.parse::<u32>().unwrap_or(0))
+        .collect();
+    for i in 0..3 {
+        let va = *pa.get(i).unwrap_or(&0);
+        let vb = *pb.get(i).unwrap_or(&0);
+        if va > vb {
+            return 1;
+        }
+        if va < vb {
+            return -1;
+        }
+    }
+    0
+}
+
+fn locate_tiktok_scroller() -> Option<(PathBuf, bool)> {
+    // 1. Portable apps/tiktok-scroller inside MediaSource
+    let portable = apps_dir().join("tiktok-scroller");
+    if portable.join("server.js").exists() {
+        return Some((portable, false));
+    }
+    // 2. Sibling ../TikTokScroller (auto-detect existing installation!)
+    if let Some(parent) = hub_root_dir().parent() {
+        let sibling = parent.join("TikTokScroller");
+        if sibling.join("server.js").exists() {
+            return Some((sibling, true));
+        }
+    }
+    // 3. Direct child ./TikTokScroller
+    let direct = hub_root_dir().join("TikTokScroller");
+    if direct.join("server.js").exists() {
+        return Some((direct, true));
+    }
+    None
+}
+
+fn fetch_github_latest_version(repo: &str) -> Option<String> {
+    let pkg_url = format!("https://raw.githubusercontent.com/{}/main/package.json", repo);
+    if let Ok(resp) = ureq::get(&pkg_url)
+        .set("User-Agent", "MediaSource-Hub")
+        .timeout(std::time::Duration::from_secs(6))
+        .call()
+    {
+        if let Ok(val) = resp.into_json::<serde_json::Value>() {
+            if let Some(ver) = val.get("version").and_then(|v| v.as_str()) {
+                return Some(ver.trim().trim_start_matches('v').to_string());
+            }
+        }
+    }
+    None
+}
+
+fn build_apps_catalog(check_remote: bool) -> Vec<AppEntry> {
+    let tt_loc = locate_tiktok_scroller();
+    let (tt_installed, tt_external, tt_path, tt_ver, tt_rust_ready) = match tt_loc {
+        Some((p, is_ext)) => {
+            let ver = read_package_version(&p);
+            let rust_ready = p.join("pip-tauri").join("tt-doomscroll-pip.exe").exists();
+            (true, is_ext, Some(p.to_string_lossy().to_string()), ver, rust_ready)
+        }
+        None => (false, false, None, None, false),
+    };
+
+    let tt_latest = if check_remote {
+        fetch_github_latest_version("Faustias/TikTok-Scroller")
+    } else {
+        None
+    };
+    let tt_update = match (&tt_latest, &tt_ver) {
+        (Some(lat), Some(cur)) => compare_semver(lat, cur) > 0,
+        _ => false,
+    };
+
+    vec![
+        AppEntry {
+            id: "tiktok-scroller".to_string(),
+            name: "TikTok Scroller".to_string(),
+            category: "media".to_string(),
+            status: "available".to_string(),
+            repo: Some("Faustias/TikTok-Scroller".to_string()),
+            accent: "#fe2c55".to_string(),
+            installed: tt_installed,
+            external_link: tt_external,
+            install_path: tt_path,
+            installed_version: tt_ver,
+            latest_version: tt_latest,
+            update_available: tt_update,
+            rust_pip_ready: tt_rust_ready,
+        },
+        AppEntry {
+            id: "youtube-pip".to_string(),
+            name: "YouTube PiP & Feed".to_string(),
+            category: "media".to_string(),
+            status: "coming_soon".to_string(),
+            repo: None,
+            accent: "#ff3b30".to_string(),
+            installed: false,
+            external_link: false,
+            install_path: None,
+            installed_version: None,
+            latest_version: None,
+            update_available: false,
+            rust_pip_ready: false,
+        },
+        AppEntry {
+            id: "watch-together".to_string(),
+            name: "Watch Together".to_string(),
+            category: "social".to_string(),
+            status: "coming_soon".to_string(),
+            repo: None,
+            accent: "#7c5cff".to_string(),
+            installed: false,
+            external_link: false,
+            install_path: None,
+            installed_version: None,
+            latest_version: None,
+            update_available: false,
+            rust_pip_ready: false,
+        },
+        AppEntry {
+            id: "listen-together".to_string(),
+            name: "Listen Together".to_string(),
+            category: "social".to_string(),
+            status: "coming_soon".to_string(),
+            repo: None,
+            accent: "#25f4ee".to_string(),
+            installed: false,
+            external_link: false,
+            install_path: None,
+            installed_version: None,
+            latest_version: None,
+            update_available: false,
+            rust_pip_ready: false,
+        },
+    ]
+}
+
+fn build_hub_state(check_remote: bool) -> HubState {
+    let cfg = load_config();
+    HubState {
+        hub_version: HUB_VERSION.to_string(),
+        hub_root: hub_root_dir().to_string_lossy().to_string(),
+        apps_dir: apps_dir().to_string_lossy().to_string(),
+        onboarding_done: cfg.onboarding_done,
+        prereqs: check_prereqs(),
+        apps: build_apps_catalog(check_remote),
+    }
+}
+
+#[tauri::command]
+fn get_hub_state() -> HubState {
+    build_hub_state(false)
+}
+
+#[tauri::command]
+fn check_all_updates() -> HubState {
+    build_hub_state(true)
+}
+
+#[tauri::command]
+fn set_onboarding_done(done: bool) -> HubState {
+    let mut cfg = load_config();
+    cfg.onboarding_done = done;
+    save_config(&cfg);
+    build_hub_state(false)
+}
+
+#[tauri::command]
+fn install_or_update_app(app: AppHandle, app_id: String) -> Result<HubState, String> {
+    if app_id != "tiktok-scroller" {
+        return Err("This module is coming soon and not published yet.".to_string());
+    }
+
+    let emit_prog = |pct: u8, msg: &str| {
+        let _ = app.emit(
+            "hub-progress",
+            ProgressEvent {
+                app_id: app_id.clone(),
+                percent: pct,
+                message: msg.to_string(),
+            },
+        );
+    };
+
+    let target_dir = match locate_tiktok_scroller() {
+        Some((p, _)) => p,
+        None => apps_dir().join("tiktok-scroller"),
+    };
+    fs::create_dir_all(&target_dir).map_err(|e| e.to_string())?;
+
+    emit_prog(15, "Downloading TikTok Scroller from GitHub...");
+    let target_str = target_dir.to_string_lossy().replace('\'', "''");
+
+    // Prefer git pull if .git exists; otherwise download main.zip and overlay preserving data/ and *.lnk
+    let updated_via_git = if target_dir.join(".git").exists() {
+        run_hidden_cmd("git", &["pull", "--ff-only"], Some(&target_dir)).is_ok()
+    } else {
+        false
+    };
+
+    if !updated_via_git {
+        let ps = format!(
+            "$ErrorActionPreference='Stop'; \
+            $tmp = Join-Path ([System.IO.Path]::GetTempPath()) ('ms-dl-' + [System.Guid]::NewGuid().ToString('N')); \
+            New-Item -ItemType Directory -Force -Path $tmp | Out-Null; \
+            $zip = Join-Path $tmp 'repo.zip'; \
+            Invoke-WebRequest -UseBasicParsing -Uri 'https://github.com/Faustias/TikTok-Scroller/archive/refs/heads/main.zip' -OutFile $zip -TimeoutSec 60; \
+            Expand-Archive -Path $zip -DestinationPath $tmp -Force; \
+            $src = Get-ChildItem -Path $tmp -Directory | Select-Object -First 1; \
+            Get-ChildItem -Path $src.FullName -Force | Where-Object {{ $_.Name -ne 'data' -and $_.Extension -ne '.lnk' }} | ForEach-Object {{ Copy-Item -Path $_.FullName -Destination '{0}' -Recurse -Force }}; \
+            Remove-Item -Path $tmp -Recurse -Force -ErrorAction SilentlyContinue",
+            target_str
+        );
+        run_hidden_cmd("powershell", &["-NoProfile", "-Command", &ps], None)?;
+    }
+
+    emit_prog(65, "Downloading Rust Desktop & DoomScroll PiP module...");
+    let dest_exe = target_dir.join("pip-tauri").join("tt-doomscroll-pip.exe");
+    let _ = fs::create_dir_all(dest_exe.parent().unwrap_or(&target_dir));
+    let exe_str = dest_exe.to_string_lossy().replace('\'', "''");
+    let ps_exe = format!(
+        "try {{ \
+          $rel = Invoke-RestMethod -Uri 'https://api.github.com/repos/Faustias/TikTok-Scroller/releases/latest' -Headers @{{ 'User-Agent' = 'MediaSource-Hub' }} -TimeoutSec 15; \
+          $asset = $rel.assets | Where-Object {{ $_.name -match 'tt-doomscroll-pip.*\\.exe$' }} | Select-Object -First 1; \
+          if ($asset -and $asset.browser_download_url) {{ \
+            $tmp = '{0}.new'; \
+            Invoke-WebRequest -UseBasicParsing -Uri $asset.browser_download_url -OutFile $tmp -TimeoutSec 60; \
+            if (Test-Path '{0}') {{ Move-Item -Force '{0}' '{0}.old' -ErrorAction SilentlyContinue }}; \
+            Move-Item -Force $tmp '{0}'; \
+          }} \
+        }} catch {{ }}",
+        exe_str
+    );
+    let _ = run_hidden_cmd("powershell", &["-NoProfile", "-Command", &ps_exe], None);
+
+    emit_prog(100, "TikTok Scroller ready!");
+    Ok(build_hub_state(false))
+}
+
+#[tauri::command]
+fn launch_app(app_id: String) -> Result<String, String> {
+    if app_id != "tiktok-scroller" {
+        return Err("This module is not installed yet.".to_string());
+    }
+    let (dir, _) = locate_tiktok_scroller()
+        .ok_or_else(|| "TikTok Scroller is not installed. Click Install first.".to_string())?;
+
+    let vbs = dir.join("TikTokScroller.vbs");
+    let bat = dir.join("Start-TikTokScroller.bat");
+
+    if vbs.exists() {
+        let mut cmd = Command::new("wscript.exe");
+        cmd.arg(&vbs).current_dir(&dir);
+        #[cfg(windows)]
+        {
+            cmd.creation_flags(CREATE_NO_WINDOW);
+        }
+        cmd.spawn().map_err(|e| e.to_string())?;
+        return Ok("Launched TikTok Scroller".to_string());
+    }
+    if bat.exists() {
+        let mut cmd = Command::new("cmd.exe");
+        cmd.args(["/C", &bat.to_string_lossy()]).current_dir(&dir);
+        #[cfg(windows)]
+        {
+            cmd.creation_flags(CREATE_NO_WINDOW);
+        }
+        cmd.spawn().map_err(|e| e.to_string())?;
+        return Ok("Launched TikTok Scroller".to_string());
+    }
+
+    Err("Launcher script not found in TikTok Scroller directory.".to_string())
+}
+
+#[tauri::command]
+fn uninstall_app(app_id: String) -> Result<HubState, String> {
+    if app_id != "tiktok-scroller" {
+        return Err("Nothing to uninstall for this module.".to_string());
+    }
+    let Some((dir, is_ext)) = locate_tiktok_scroller() else {
+        return Ok(build_hub_state(false));
+    };
+    if is_ext {
+        return Err(format!(
+            "TikTok Scroller was auto-detected outside MediaSource/apps ({}). Delete it manually if needed.",
+            dir.to_string_lossy()
+        ));
+    }
+    fs::remove_dir_all(&dir).map_err(|e| e.to_string())?;
+    Ok(build_hub_state(false))
+}
+
+#[tauri::command]
+fn open_app_folder(app_id: String) -> Result<(), String> {
+    let dir = if app_id == "tiktok-scroller" {
+        locate_tiktok_scroller()
+            .map(|(p, _)| p)
+            .unwrap_or_else(apps_dir)
+    } else {
+        apps_dir()
+    };
+    Command::new("explorer.exe")
+        .arg(&dir)
+        .spawn()
+        .map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+#[tauri::command]
+fn install_prerequisite(tool: String) -> Result<HubState, String> {
+    let pkg_id = match tool.as_str() {
+        "nodejs" => "OpenJS.NodeJS.LTS",
+        "ytdlp" => "yt-dlp.yt-dlp",
+        _ => return Err("Unknown tool".to_string()),
+    };
+    let _ = run_hidden_cmd(
+        "winget",
+        &[
+            "install",
+            "--id",
+            pkg_id,
+            "-e",
+            "--accept-package-agreements",
+            "--accept-source-agreements",
+        ],
+        None,
+    );
+    Ok(build_hub_state(false))
+}
+
+#[tauri::command]
+fn win_drag(window: tauri::WebviewWindow) {
+    let _ = window.start_dragging();
+}
+
+#[tauri::command]
+fn win_minimize(window: tauri::WebviewWindow) {
+    let _ = window.minimize();
+}
+
+#[tauri::command]
+fn win_toggle_maximize(window: tauri::WebviewWindow) {
+    if window.is_maximized().unwrap_or(false) {
+        let _ = window.unmaximize();
+    } else {
+        let _ = window.maximize();
+    }
+}
+
+#[tauri::command]
+fn win_close(window: tauri::WebviewWindow) {
+    let _ = window.close();
+    std::process::exit(0);
+}
+
+fn main() {
+    tauri::Builder::default()
+        .invoke_handler(tauri::generate_handler![
+            get_hub_state,
+            check_all_updates,
+            set_onboarding_done,
+            install_or_update_app,
+            launch_app,
+            uninstall_app,
+            open_app_folder,
+            install_prerequisite,
+            win_drag,
+            win_minimize,
+            win_toggle_maximize,
+            win_close,
+        ])
+        .setup(|app| {
+            let window = WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
+                .title("MediaSource")
+                .inner_size(1140.0, 740.0)
+                .min_inner_size(820.0, 560.0)
+                .decorations(false)
+                .resizable(true)
+                .shadow(true)
+                .center()
+                .build()?;
+
+            #[cfg(windows)]
+            {
+                if let Ok(hwnd) = window.hwnd() {
+                    unsafe {
+                        use windows_sys::Win32::Graphics::Dwm::{
+                            DwmSetWindowAttribute, DWMWA_WINDOW_CORNER_PREFERENCE,
+                        };
+                        let pref: i32 = 2; // DWMWCP_ROUND
+                        let _ = DwmSetWindowAttribute(
+                            hwnd.0 as windows_sys::Win32::Foundation::HWND,
+                            DWMWA_WINDOW_CORNER_PREFERENCE as u32,
+                            &pref as *const i32 as *const std::ffi::c_void,
+                            std::mem::size_of::<i32>() as u32,
+                        );
+                    }
+                }
+            }
+            let _ = app.get_webview_window("main");
+            Ok(())
+        })
+        .run(tauri::generate_context!())
+        .expect("error while running MediaSource Hub");
+}
