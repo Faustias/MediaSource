@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::thread;
 use std::time::Duration;
-use tauri::{AppHandle, Emitter, WebviewUrl, WebviewWindowBuilder};
+use tauri::{AppHandle, Emitter, Manager, WebviewUrl};
 
 #[cfg(windows)]
 use std::os::windows::process::CommandExt;
@@ -648,17 +648,51 @@ async fn install_prerequisite(tool: String) -> Result<HubState, String> {
 }
 
 #[tauri::command]
-fn win_drag(window: tauri::WebviewWindow) {
+async fn tiktok_stage_show(
+    window: tauri::Window,
+    x: f64,
+    y: f64,
+    w: f64,
+    h: f64,
+) -> Result<(), String> {
+    if let Some(tt) = window.get_webview("tiktok_stage") {
+        let _ = tt.set_position(tauri::LogicalPosition::new(x, y + 38.0));
+        let _ = tt.set_size(tauri::LogicalSize::new(w.max(200.0), h.max(200.0)));
+        let _ = tt.show();
+    }
+    Ok(())
+}
+
+#[tauri::command]
+async fn tiktok_stage_hide(window: tauri::Window) -> Result<(), String> {
+    if let Some(tt) = window.get_webview("tiktok_stage") {
+        let _ = tt.eval("document.querySelectorAll('video').forEach(v=>{try{v.pause();}catch{}});");
+        let _ = tt.hide();
+    }
+    Ok(())
+}
+
+#[tauri::command]
+async fn tiktok_stage_pip(window: tauri::Window) -> Result<(), String> {
+    if let Some(tt) = window.get_webview("tiktok_stage") {
+        let js = "(()=>{const u=/\\/video\\/\\d+/i.test(location.href)?location.href:'https://www.tiktok.com/foryou';document.querySelectorAll('video').forEach(v=>{try{v.pause();}catch{}});fetch('http://127.0.0.1:47832/api/doomscroll/config',{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify({source:'tiktok-live'})}).then(()=>fetch('http://127.0.0.1:47832/api/doomscroll/launch-tauri',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({targetUrl:u})})).catch(()=>{});})();";
+        let _ = tt.eval(js);
+    }
+    Ok(())
+}
+
+#[tauri::command]
+fn win_drag(window: tauri::Window) {
     let _ = window.start_dragging();
 }
 
 #[tauri::command]
-fn win_minimize(window: tauri::WebviewWindow) {
+fn win_minimize(window: tauri::Window) {
     let _ = window.minimize();
 }
 
 #[tauri::command]
-fn win_toggle_maximize(window: tauri::WebviewWindow) {
+fn win_toggle_maximize(window: tauri::Window) {
     if window.is_maximized().unwrap_or(false) {
         let _ = window.unmaximize();
     } else {
@@ -667,7 +701,7 @@ fn win_toggle_maximize(window: tauri::WebviewWindow) {
 }
 
 #[tauri::command]
-fn win_close(window: tauri::WebviewWindow) {
+fn win_close(window: tauri::Window) {
     let _ = window.close();
     std::process::exit(0);
 }
@@ -684,13 +718,16 @@ fn main() {
             uninstall_app,
             open_app_folder,
             install_prerequisite,
+            tiktok_stage_show,
+            tiktok_stage_hide,
+            tiktok_stage_pip,
             win_drag,
             win_minimize,
             win_toggle_maximize,
             win_close,
         ])
         .setup(|app| {
-            let window = WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
+            let window = tauri::window::WindowBuilder::new(app, "main")
                 .title("MediaSource")
                 .inner_size(1200.0, 780.0)
                 .min_inner_size(820.0, 560.0)
@@ -699,6 +736,45 @@ fn main() {
                 .shadow(true)
                 .center()
                 .build()?;
+
+            let ui_builder = tauri::webview::WebviewBuilder::new(
+                "main_ui",
+                WebviewUrl::App("index.html".into()),
+            );
+            let ui_wv = window.add_child(
+                ui_builder,
+                tauri::LogicalPosition::new(0.0, 0.0),
+                tauri::LogicalSize::new(1200.0, 780.0),
+            )?;
+
+            // Pre-create hidden tiktok_stage child webview at startup (zero runtime add_child deadlock!)
+            let tt_url: tauri::Url = "https://www.tiktok.com/foryou".parse().unwrap();
+            let mut tt_builder = tauri::webview::WebviewBuilder::new(
+                "tiktok_stage",
+                WebviewUrl::External(tt_url),
+            )
+            .initialization_script(
+                "(()=>{if(window.__msTtInit)return;window.__msTtInit=true;setInterval(()=>{if(document.getElementById('__ms-tt-css'))return;const s=document.createElement('style');s.id='__ms-tt-css';s.textContent='html,body{margin:0!important;padding:0!important;background:#0b0c10!important;scrollbar-width:none!important}::-webkit-scrollbar{display:none!important}[class*=\"DownloadApp\"],[class*=\"GetApp\"],[class*=\"Promo\"],[class*=\"BottomBanner\"]{display:none!important}';(document.head||document.documentElement).appendChild(s);},600);})();",
+            );
+            if let Some((dir, _)) = locate_tiktok_scroller() {
+                let prof = dir.join("data").join("tauri-webview-profile");
+                let _ = fs::create_dir_all(&prof);
+                tt_builder = tt_builder.data_directory(prof);
+            }
+            if let Ok(tt_wv) = window.add_child(
+                tt_builder,
+                tauri::LogicalPosition::new(340.0, 120.0),
+                tauri::LogicalSize::new(820.0, 620.0),
+            ) {
+                let _ = tt_wv.hide();
+            }
+
+            let ui_resize = ui_wv.clone();
+            window.on_window_event(move |ev| {
+                if let tauri::WindowEvent::Resized(size) = ev {
+                    let _ = ui_resize.set_size(*size);
+                }
+            });
 
             #[cfg(windows)]
             {

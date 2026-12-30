@@ -409,8 +409,9 @@
       const res = await invoke('launch_app', { appId });
       if (res && res.embedded && res.url && el.embeddedAppFrame) {
         const appObj = hubState?.apps?.find((a) => a.id === appId);
-        if (el.embeddedAppFrame.src !== res.url && el.embeddedAppFrame.src !== res.url + '/') {
-          el.embeddedAppFrame.src = res.url;
+        const hubUrl = res.url.includes('?') ? `${res.url}&hub=1` : `${res.url}/?hub=1`;
+        if (el.embeddedAppFrame.src !== hubUrl) {
+          el.embeddedAppFrame.src = hubUrl;
         }
         el.embeddedAppFrame.hidden = false;
         if (el.embeddedBackBtn) el.embeddedBackBtn.hidden = false;
@@ -427,6 +428,7 @@
   }
 
   el.embeddedBackBtn?.addEventListener('click', () => {
+    invoke('tiktok_stage_hide').catch(() => {});
     if (el.embeddedAppFrame) {
       // Unload cleanly so video/audio stops immediately, reloads in <50ms on next Launch
       el.embeddedAppFrame.hidden = true;
@@ -434,6 +436,26 @@
     }
     el.embeddedBackBtn.hidden = true;
     if (el.embeddedAppName) el.embeddedAppName.hidden = true;
+  });
+
+  // Bridge postMessage commands from embedded TikTok Scroller iframe to MediaSource's native tiktok_stage child webview
+  window.addEventListener('message', (ev) => {
+    const d = ev.data;
+    if (!d || d.type !== 'tt-hub-ctrl' || typeof d.cmd !== 'string') return;
+    const cmd = d.cmd;
+    if (cmd.startsWith('tiktok-show')) {
+      const q = new URLSearchParams(cmd.split('?')[1] || '');
+      invoke('tiktok_stage_show', {
+        x: Number(q.get('x')) || 340,
+        y: Number(q.get('y')) || 90,
+        w: Number(q.get('w')) || 700,
+        h: Number(q.get('h')) || 580,
+      }).catch(() => {});
+    } else if (cmd.startsWith('tiktok-hide')) {
+      invoke('tiktok_stage_hide').catch(() => {});
+    } else if (cmd.startsWith('tiktok-pip')) {
+      invoke('tiktok_stage_pip').catch(() => {});
+    }
   });
 
   el.launchInHubToggle?.addEventListener('change', async () => {
