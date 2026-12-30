@@ -131,10 +131,85 @@
     },
   };
 
+  const SERVICE_THEMES = {
+    'tiktok-scroller': {
+      accent: '#fe2c55',
+      accent2: '#25f4ee',
+      rgb: '254, 44, 85',
+      rgb2: '37, 244, 238',
+    },
+    'youtube-pip': {
+      accent: '#ff0033',
+      accent2: '#ff6b4a',
+      rgb: '255, 0, 51',
+      rgb2: '255, 107, 74',
+    },
+    'watch-together': {
+      accent: '#7c5cff',
+      accent2: '#c084fc',
+      rgb: '124, 92, 255',
+      rgb2: '192, 132, 252',
+    },
+    'listen-together': {
+      accent: '#1ed760',
+      accent2: '#25f4ee',
+      rgb: '30, 215, 96',
+      rgb2: '37, 244, 238',
+    },
+  };
+
   let lang = localStorage.getItem('ms_lang') === 'ru' ? 'ru' : 'en';
   let hubState = null;
   let activeView = 'home';
   let selectedAppId = 'tiktok-scroller';
+
+  function applyThemeVars(appId) {
+    const th = SERVICE_THEMES[appId] || SERVICE_THEMES['tiktok-scroller'];
+    const root = document.documentElement.style;
+    root.setProperty('--accent', th.accent);
+    root.setProperty('--accent-2', th.accent2);
+    root.setProperty('--accent-rgb', th.rgb);
+    root.setProperty('--accent2-rgb', th.rgb2);
+  }
+
+  function switchServiceWithWave(appId, clickEvent) {
+    const changed = selectedAppId !== appId;
+    selectedAppId = appId;
+    const x = clickEvent ? clickEvent.clientX : window.innerWidth / 2;
+    const y = clickEvent ? clickEvent.clientY : window.innerHeight / 2;
+    const maxR = Math.ceil(Math.hypot(Math.max(x, window.innerWidth - x), Math.max(y, window.innerHeight - y)));
+
+    const root = document.documentElement.style;
+    root.setProperty('--wave-x', `${x}px`);
+    root.setProperty('--wave-y', `${y}px`);
+    root.setProperty('--wave-r', `${maxR}px`);
+
+    // Trigger luminous expanding pulse ring from click coordinates
+    const ring = document.getElementById('themePulseRing');
+    if (ring) {
+      const th = SERVICE_THEMES[appId] || SERVICE_THEMES['tiktok-scroller'];
+      ring.style.left = `${x}px`;
+      ring.style.top = `${y}px`;
+      ring.style.borderColor = th.accent;
+      ring.style.boxShadow = `0 0 36px rgba(${th.rgb}, 0.72), inset 0 0 28px rgba(${th.rgb}, 0.35)`;
+      ring.style.setProperty('--ring-scale', String(Math.max(40, Math.ceil((maxR * 2) / 20))));
+      ring.classList.remove('animating');
+      void ring.offsetWidth;
+      ring.classList.add('animating');
+    }
+
+    const commit = () => {
+      applyThemeVars(appId);
+      renderHero();
+      renderGrid();
+    };
+
+    if (changed && typeof document.startViewTransition === 'function') {
+      document.startViewTransition(commit);
+    } else {
+      commit();
+    }
+  }
 
   const t = (key) => I18N[lang][key] ?? I18N.en[key] ?? key;
 
@@ -331,13 +406,14 @@
 
   function buildAppCard(app) {
     const meta = I18N[lang].appsDesc[app.id] || { desc: '', icon: 'MS' };
+    const th = SERVICE_THEMES[app.id] || SERVICE_THEMES['tiktok-scroller'];
     const card = document.createElement('div');
     card.className = 'app-card' + (app.id === selectedAppId ? ' selected' : '');
-    card.style.setProperty('--card-accent', app.accent);
-    card.onclick = () => {
-      selectedAppId = app.id;
-      renderHero();
-      renderGrid();
+    card.style.setProperty('--card-accent', th.accent);
+    card.style.setProperty('--card-accent2', th.accent2);
+    card.style.setProperty('--card-rgb', th.rgb);
+    card.onclick = (e) => {
+      switchServiceWithWave(app.id, e);
     };
 
     const top = document.createElement('div');
@@ -639,6 +715,7 @@
   }
 
   // Initial load + automatic silent update check so Update button lights up green when an update exists
+  applyThemeVars(selectedAppId);
   applyI18n();
   invoke('get_hub_state')
     .then((st) => {
