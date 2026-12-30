@@ -493,26 +493,38 @@ fn install_or_update_app_sync(app: AppHandle, app_id: String) -> Result<HubState
     let _ = fs::create_dir_all(dest_exe.parent().unwrap_or(&target_dir));
     let exe_str = dest_exe.to_string_lossy().replace('\'', "''");
     let ps_exe = format!(
-        "try {{ \
-          $rel = Invoke-RestMethod -Uri 'https://api.github.com/repos/Faustias/TikTok-Scroller/releases/latest' -Headers @{{ 'User-Agent' = 'MediaSource-Hub' }} -TimeoutSec 15; \
-          $asset = $rel.assets | Where-Object {{ $_.name -match 'tt-doomscroll-pip.*\\.exe$' }} | Select-Object -First 1; \
-          if ($asset -and $asset.browser_download_url) {{ \
-            $tmp = '{0}.new'; \
-            Invoke-WebRequest -UseBasicParsing -Uri $asset.browser_download_url -OutFile $tmp -TimeoutSec 60; \
-            if (Test-Path '{0}') {{ Move-Item -Force '{0}' '{0}.old' -ErrorAction SilentlyContinue }}; \
-            Move-Item -Force $tmp '{0}'; \
-          }} \
-        }} catch {{ }}",
+        "$ErrorActionPreference='Stop'; \
+        $rel = Invoke-RestMethod -Uri 'https://api.github.com/repos/Faustias/TikTok-Scroller/releases/latest' -Headers @{{ 'User-Agent' = 'MediaSource-Hub' }} -TimeoutSec 15; \
+        $asset = $rel.assets | Where-Object {{ $_.name -match 'tt-doomscroll-pip.*\\.exe$' }} | Select-Object -First 1; \
+        if ($asset -and $asset.browser_download_url) {{ \
+          $tmp = '{0}.new'; \
+          Invoke-WebRequest -UseBasicParsing -Uri $asset.browser_download_url -OutFile $tmp -TimeoutSec 60; \
+          if (Test-Path '{0}.old') {{ Remove-Item -Force '{0}.old' -ErrorAction SilentlyContinue }}; \
+          if (Test-Path '{0}') {{ Move-Item -Force '{0}' '{0}.old' -ErrorAction SilentlyContinue }}; \
+          Move-Item -Force $tmp '{0}'; \
+        }}",
         exe_str
     );
     let _ = run_hidden_cmd("powershell", &["-NoProfile", "-Command", &ps_exe], None);
+
+    emit_prog(85, "Restarting TikTok Scroller server to apply update...");
+    let _ = run_hidden_cmd(
+        "powershell",
+        &[
+            "-NoProfile",
+            "-Command",
+            "Get-CimInstance Win32_Process -Filter \"Name='node.exe'\" | Where-Object { $_.CommandLine -like '*TikTokScroller*server.js*' -or $_.CommandLine -like '*tiktok-scroller*server.js*' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }",
+        ],
+        None,
+    );
+    let _ = ensure_tiktok_server_running(&target_dir);
 
     emit_prog(95, "Saving version metadata...");
     if let (_, Some(sha)) = fetch_github_latest_version("Faustias/TikTok-Scroller") {
         let _ = fs::write(target_dir.join(".hub-commit"), sha);
     }
 
-    emit_prog(100, "TikTok Scroller ready!");
+    emit_prog(100, "TikTok Scroller updated & restarted!");
     Ok(build_hub_state(false))
 }
 

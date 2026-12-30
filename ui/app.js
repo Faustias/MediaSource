@@ -452,6 +452,9 @@
     el.progressFill.style.width = '5%';
     try {
       hubState = await invoke('install_or_update_app', { appId });
+      if (el.embeddedAppFrame) {
+        el.embeddedAppFrame.src = 'about:blank';
+      }
       renderAll();
       showToast('Installed / Updated successfully!', 3000);
     } catch (err) {
