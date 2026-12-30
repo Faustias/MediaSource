@@ -737,10 +737,22 @@ fn main() {
                 .center()
                 .build()?;
 
-            let ui_builder = tauri::webview::WebviewBuilder::new(
+            // Share the exact same WebView2 data_directory across BOTH child webviews in this window
+            // (WebView2 on Windows requires matching userDataFolder for sibling child webviews in the same HWND!)
+            let shared_profile: Option<PathBuf> = locate_tiktok_scroller()
+                .map(|(dir, _)| {
+                    let prof = dir.join("data").join("tauri-webview-profile");
+                    let _ = fs::create_dir_all(&prof);
+                    prof
+                });
+
+            let mut ui_builder = tauri::webview::WebviewBuilder::new(
                 "main_ui",
                 WebviewUrl::App("index.html".into()),
             );
+            if let Some(ref prof) = shared_profile {
+                ui_builder = ui_builder.data_directory(prof.clone());
+            }
             let ui_wv = window.add_child(
                 ui_builder,
                 tauri::LogicalPosition::new(0.0, 0.0),
@@ -756,10 +768,8 @@ fn main() {
             .initialization_script(
                 "(()=>{if(window.__msTtInit)return;window.__msTtInit=true;setInterval(()=>{if(document.getElementById('__ms-tt-css'))return;const s=document.createElement('style');s.id='__ms-tt-css';s.textContent='html,body{margin:0!important;padding:0!important;background:#0b0c10!important;scrollbar-width:none!important}::-webkit-scrollbar{display:none!important}[class*=\"DownloadApp\"],[class*=\"GetApp\"],[class*=\"Promo\"],[class*=\"BottomBanner\"]{display:none!important}';(document.head||document.documentElement).appendChild(s);},600);})();",
             );
-            if let Some((dir, _)) = locate_tiktok_scroller() {
-                let prof = dir.join("data").join("tauri-webview-profile");
-                let _ = fs::create_dir_all(&prof);
-                tt_builder = tt_builder.data_directory(prof);
+            if let Some(ref prof) = shared_profile {
+                tt_builder = tt_builder.data_directory(prof.clone());
             }
             if let Ok(tt_wv) = window.add_child(
                 tt_builder,
