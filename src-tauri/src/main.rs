@@ -232,6 +232,49 @@ fn locate_tiktok_scroller() -> Option<(PathBuf, bool)> {
     None
 }
 
+fn locate_youtube_service() -> Option<(PathBuf, bool)> {
+    let portable = apps_dir().join("youtube-pip");
+    if portable.join("server.js").exists() {
+        return Some((portable, false));
+    }
+    if let Some(parent) = hub_root_dir().parent() {
+        let sibling = parent.join("YouTubeService");
+        if sibling.join("server.js").exists() {
+            return Some((sibling, true));
+        }
+    }
+    let direct = hub_root_dir().join("YouTubeService");
+    if direct.join("server.js").exists() {
+        return Some((direct, true));
+    }
+    None
+}
+
+fn ensure_youtube_server_running(dir: &Path) -> Result<String, String> {
+    let health_url = "http://127.0.0.1:47842/api/health";
+    if ureq::get(health_url).timeout(Duration::from_millis(800)).call().is_ok() {
+        return Ok("http://127.0.0.1:47842".to_string());
+    }
+    let server_js = dir.join("server.js");
+    if !server_js.exists() {
+        return Err("server.js not found in YouTubeService folder.".to_string());
+    }
+    let mut cmd = Command::new("node");
+    cmd.arg(&server_js).current_dir(dir);
+    #[cfg(windows)]
+    {
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+    cmd.spawn().map_err(|e| format!("Failed to start YouTube Node.js server: {}", e))?;
+    for _ in 0..20 {
+        thread::sleep(Duration::from_millis(300));
+        if ureq::get(health_url).timeout(Duration::from_millis(600)).call().is_ok() {
+            return Ok("http://127.0.0.1:47842".to_string());
+        }
+    }
+    Err("YouTube Service server did not respond on port 47842.".to_string())
+}
+
 fn fetch_github_latest_version(repo: &str) -> (Option<String>, Option<String>) {
     let mut ver: Option<String> = None;
     let mut sha: Option<String> = None;
@@ -311,6 +354,38 @@ fn build_apps_catalog(check_remote: bool) -> Vec<AppEntry> {
         (None, None) => None,
     };
 
+    let yt_loc = locate_youtube_service();
+    let (yt_installed, yt_external, yt_path, yt_ver, yt_local_sha, yt_rust_ready) = match yt_loc {
+        Some((p, is_ext)) => {
+            let ver = read_package_version(&p);
+            let sha = read_local_commit(&p);
+            let rust_ready = p.join("pip-tauri").join("yt-pip.exe").exists();
+            (true, is_ext, Some(p.to_string_lossy().to_string()), ver, sha, rust_ready)
+        }
+        None => (false, false, None, None, None, false),
+    };
+    let (yt_latest, yt_remote_sha) = if check_remote {
+        fetch_github_latest_version("Faustias/YT-Together")
+    } else {
+        (None, None)
+    };
+    let yt_semver_newer = match (&yt_latest, &yt_ver) {
+        (Some(lat), Some(cur)) => compare_semver(lat, cur) > 0,
+        _ => false,
+    };
+    let yt_commit_newer = match (&yt_remote_sha, &yt_local_sha) {
+        (Some(r), Some(l)) => r != l,
+        (Some(_), None) => yt_installed,
+        _ => false,
+    };
+    let yt_update = yt_installed && (yt_semver_newer || yt_commit_newer);
+    let yt_latest_display = match (&yt_latest, &yt_remote_sha) {
+        (Some(v), Some(s)) => Some(format!("{} ({})", v, s)),
+        (Some(v), None) => Some(v.clone()),
+        (None, Some(s)) => Some(s.clone()),
+        (None, None) => None,
+    };
+
     vec![
         AppEntry {
             id: "tiktok-scroller".to_string(),
@@ -331,16 +406,16 @@ fn build_apps_catalog(check_remote: bool) -> Vec<AppEntry> {
             id: "youtube-pip".to_string(),
             name: "YouTube PiP & Feed".to_string(),
             category: "media".to_string(),
-            status: "coming_soon".to_string(),
-            repo: None,
-            accent: "#ff3b30".to_string(),
-            installed: false,
-            external_link: false,
-            install_path: None,
-            installed_version: None,
-            latest_version: None,
-            update_available: false,
-            rust_pip_ready: false,
+            status: "available".to_string(),
+            repo: Some("Faustias/YT-Together".to_string()),
+            accent: "#ff0033".to_string(),
+            installed: yt_installed,
+            external_link: yt_external,
+            install_path: yt_path,
+            installed_version: yt_ver,
+            latest_version: yt_latest_display,
+            update_available: yt_update,
+            rust_pip_ready: yt_rust_ready,
         },
         AppEntry {
             id: "watch-together".to_string(),
@@ -547,7 +622,7 @@ async fn install_or_update_app(app: AppHandle, app_id: String) -> Result<HubStat
 }
 
 fn install_or_update_app_sync(app: AppHandle, app_id: String) -> Result<HubState, String> {
-    if app_id != "tiktok-scroller" {
+    if app_id != "tiktok-scroller" && app_id != "youtube-pip" {
         return Err("This module is coming soon and not published yet.".to_string());
     }
 
@@ -561,6 +636,70 @@ fn install_or_update_app_sync(app: AppHandle, app_id: String) -> Result<HubState
             },
         );
     };
+
+    if app_id == "youtube-pip" {
+        let target_dir = match locate_youtube_service() {
+            Some((p, _)) => p,
+            None => apps_dir().join("youtube-pip"),
+        };
+        fs::create_dir_all(&target_dir).map_err(|e| e.to_string())?;
+        emit_prog(15, "Downloading YouTube Service from GitHub...");
+        let target_str = target_dir.to_string_lossy().replace('\'', "''");
+        let updated_via_git = if target_dir.join(".git").exists() {
+            run_hidden_cmd("git", &["pull", "--ff-only"], Some(&target_dir)).is_ok()
+        } else {
+            false
+        };
+        if !updated_via_git {
+            let ps = format!(
+                "$ErrorActionPreference='Stop'; \
+                $tmp = Join-Path ([System.IO.Path]::GetTempPath()) ('ms-yt-' + [System.Guid]::NewGuid().ToString('N')); \
+                New-Item -ItemType Directory -Force -Path $tmp | Out-Null; \
+                $zip = Join-Path $tmp 'repo.zip'; \
+                Invoke-WebRequest -UseBasicParsing -Uri 'https://github.com/Faustias/YT-Together/archive/refs/heads/main.zip' -OutFile $zip -TimeoutSec 60; \
+                Expand-Archive -Path $zip -DestinationPath $tmp -Force; \
+                $src = Get-ChildItem -Path $tmp -Directory | Select-Object -First 1; \
+                Get-ChildItem -Path $src.FullName -Force | Where-Object {{ $_.Name -ne 'data' }} | ForEach-Object {{ Copy-Item -Path $_.FullName -Destination '{0}' -Recurse -Force }}; \
+                Remove-Item -Path $tmp -Recurse -Force -ErrorAction SilentlyContinue",
+                target_str
+            );
+            run_hidden_cmd("powershell", &["-NoProfile", "-Command", &ps], None)?;
+        }
+        emit_prog(65, "Downloading YouTube Rust PiP module...");
+        let dest_exe = target_dir.join("pip-tauri").join("yt-pip.exe");
+        let _ = fs::create_dir_all(dest_exe.parent().unwrap_or(&target_dir));
+        let exe_str = dest_exe.to_string_lossy().replace('\'', "''");
+        let ps_exe = format!(
+            "$ErrorActionPreference='Stop'; \
+            $rel = Invoke-RestMethod -Uri 'https://api.github.com/repos/Faustias/YT-Together/releases/latest' -Headers @{{ 'User-Agent' = 'MediaSource-Hub' }} -TimeoutSec 15; \
+            $asset = $rel.assets | Where-Object {{ $_.name -match 'yt-pip.*\\.exe$' }} | Select-Object -First 1; \
+            if ($asset -and $asset.browser_download_url) {{ \
+              $tmp = '{0}.new'; \
+              Invoke-WebRequest -UseBasicParsing -Uri $asset.browser_download_url -OutFile $tmp -TimeoutSec 60; \
+              if (Test-Path '{0}.old') {{ Remove-Item -Force '{0}.old' -ErrorAction SilentlyContinue }}; \
+              if (Test-Path '{0}') {{ Move-Item -Force '{0}' '{0}.old' -ErrorAction SilentlyContinue }}; \
+              Move-Item -Force $tmp '{0}'; \
+            }}",
+            exe_str
+        );
+        let _ = run_hidden_cmd("powershell", &["-NoProfile", "-Command", &ps_exe], None);
+        emit_prog(85, "Restarting YouTube Service server...");
+        let _ = run_hidden_cmd(
+            "powershell",
+            &[
+                "-NoProfile",
+                "-Command",
+                "Get-CimInstance Win32_Process -Filter \"Name='node.exe'\" | Where-Object { $_.CommandLine -like '*YouTubeService*server.js*' -or $_.CommandLine -like '*youtube-pip*server.js*' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }",
+            ],
+            None,
+        );
+        let _ = ensure_youtube_server_running(&target_dir);
+        if let (_, Some(sha)) = fetch_github_latest_version("Faustias/YT-Together") {
+            let _ = fs::write(target_dir.join(".hub-commit"), sha);
+        }
+        emit_prog(100, "YouTube Service updated!");
+        return Ok(build_hub_state(false));
+    }
 
     let target_dir = match locate_tiktok_scroller() {
         Some((p, _)) => p,
@@ -642,6 +781,25 @@ async fn launch_app(app_id: String) -> Result<LaunchResult, String> {
 }
 
 fn launch_app_sync(app_id: String) -> Result<LaunchResult, String> {
+    if app_id == "youtube-pip" {
+        let (dir, _) = locate_youtube_service()
+            .ok_or_else(|| "YouTube Service folder not found.".to_string())?;
+        let url = ensure_youtube_server_running(&dir)?;
+        let cfg = load_config();
+        if cfg.launch_in_hub {
+            return Ok(LaunchResult {
+                embedded: true,
+                url: Some(url),
+                message: "Opened YouTube Service inside MediaSource".to_string(),
+            });
+        }
+        let _ = Command::new("cmd.exe").args(["/C", "start", "", &url]).spawn();
+        return Ok(LaunchResult {
+            embedded: false,
+            url: Some(url),
+            message: "Opened YouTube Service in browser".to_string(),
+        });
+    }
     if app_id != "tiktok-scroller" {
         return Err("This module is not installed yet.".to_string());
     }
@@ -717,6 +875,10 @@ fn open_app_folder(app_id: String) -> Result<(), String> {
         locate_tiktok_scroller()
             .map(|(p, _)| p)
             .unwrap_or_else(apps_dir)
+    } else if app_id == "youtube-pip" {
+        locate_youtube_service()
+            .map(|(p, _)| p)
+            .unwrap_or_else(apps_dir)
     } else {
         apps_dir()
     };
@@ -789,6 +951,32 @@ async fn tiktok_stage_pip(window: tauri::Window) -> Result<(), String> {
 }
 
 #[tauri::command]
+async fn youtube_stage_show(
+    window: tauri::Window,
+    x: f64,
+    y: f64,
+    w: f64,
+    h: f64,
+) -> Result<(), String> {
+    if let Some(yt) = window.get_webview("youtube_stage") {
+        let _ = yt.set_position(tauri::LogicalPosition::new(x, y + 38.0));
+        let _ = yt.set_size(tauri::LogicalSize::new(w.max(200.0), h.max(200.0)));
+        let _ = yt.eval("window.__ytStageHidden=false;");
+        let _ = yt.show();
+    }
+    Ok(())
+}
+
+#[tauri::command]
+async fn youtube_stage_hide(window: tauri::Window) -> Result<(), String> {
+    if let Some(yt) = window.get_webview("youtube_stage") {
+        let _ = yt.eval("window.__ytStageHidden=true;document.querySelectorAll('video').forEach(v=>{try{v.pause();}catch{}});");
+        let _ = yt.hide();
+    }
+    Ok(())
+}
+
+#[tauri::command]
 fn win_drag(window: tauri::Window) {
     let _ = window.start_dragging();
 }
@@ -830,6 +1018,8 @@ fn main() {
             tiktok_stage_show,
             tiktok_stage_hide,
             tiktok_stage_pip,
+            youtube_stage_show,
+            youtube_stage_hide,
             win_drag,
             win_minimize,
             win_toggle_maximize,
@@ -915,6 +1105,33 @@ setInterval(()=>{if(window.__ttStageHidden||document.visibilityState!=='visible'
                 tauri::LogicalSize::new(820.0, 620.0),
             ) {
                 let _ = tt_wv.hide();
+            }
+
+            // Pre-create hidden youtube_stage child webview at startup (shares WebView2 data_directory, zero deadlock!)
+            let yt_url: tauri::Url = "https://www.youtube.com/".parse().unwrap();
+            let yt_init_script = r#"(()=>{
+if(window.__msYtInit)return;window.__msYtInit=true;
+const API='http://127.0.0.1:47842';
+if(typeof window.__ytStageHidden==='undefined')window.__ytStageHidden=true;
+let lastVid='',lastPaused=null,lastPush=0,lastCmdId=0,suppressUntil=0;
+const getVidId=()=>{try{const u=new URL(location.href);const v=u.searchParams.get('v');if(v)return v;const m=u.pathname.match(/\/(?:shorts|live|embed)\/([A-Za-z0-9_-]{11})/);return m?m[1]:'';}catch{return '';}};
+setInterval(()=>{if(window.__ytStageHidden||document.visibilityState!=='visible')return;const v=document.querySelector('video.html5-main-video')||document.querySelector('video');const vid=getVidId();if(!v||!vid)return;const now=Date.now();const ch=vid!==lastVid||(now>=suppressUntil&&Boolean(v.paused)!==lastPaused);if(ch||now-lastPush>=1100){lastVid=vid;lastPaused=Boolean(v.paused);lastPush=now;const title=(document.querySelector('h1.ytd-watch-metadata')?.textContent||document.title.replace(/ - YouTube$/i,'')).trim().slice(0,180);fetch(API+'/api/yt/live-state',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({videoId:vid,title,paused:Boolean(v.paused),currentTime:v.currentTime||0,duration:v.duration||0,source:'youtube-stage'})}).catch(()=>{});}},700);
+setInterval(()=>{if(window.__ytStageHidden||document.visibilityState!=='visible')return;fetch(API+'/api/yt/live-cmd?since='+lastCmdId).then(r=>r.ok?r.json():null).then(d=>{if(!d||!Array.isArray(d.commands)||d.commands.length===0)return;lastCmdId=d.latestId||lastCmdId;for(const c of d.commands){const v=document.querySelector('video.html5-main-video')||document.querySelector('video');if(c.cmd==='open_video'&&c.videoId&&c.videoId!==getVidId()){suppressUntil=Date.now()+2000;location.href='https://www.youtube.com/watch?v='+encodeURIComponent(c.videoId);}else if(c.cmd==='playback'&&v){suppressUntil=Date.now()+1000;if(typeof c.currentTime==='number'&&Number.isFinite(c.currentTime)){const diff=c.currentTime-(v.currentTime||0);if(c.seek||Math.abs(diff)>2.4){try{v.currentTime=c.currentTime;v.playbackRate=1;}catch{}}else if(!c.paused&&Math.abs(diff)>0.4){v.playbackRate=diff>0?1.08:0.93;}else{v.playbackRate=1;}}if(c.paused){try{v.pause();}catch{}lastPaused=true;}else{try{v.play().catch(()=>{});}catch{}lastPaused=false;}}else if(c.cmd==='reaction'&&c.emoji){if(!document.getElementById('__yt-tg-rcss')){const st=document.createElement('style');st.id='__yt-tg-rcss';st.textContent='@keyframes __ytTgFly{0%{opacity:0;transform:translate(0,14px) scale(0.5)}16%{opacity:1;transform:translate(calc(var(--d,0px)*0.25),-36px) scale(1.15)}80%{opacity:1}100%{opacity:0;transform:translate(var(--d,0px),-300px) scale(0.95)}}';(document.head||document.documentElement).appendChild(st);}const el=document.createElement('div');const lp=18+Math.random()*64,dr=Math.round((Math.random()-0.5)*80);el.style.cssText='position:fixed;bottom:92px;left:'+lp+'%;z-index:2147483647;pointer-events:none;display:flex;flex-direction:column;align-items:center;gap:2px;--d:'+dr+'px;animation:__ytTgFly 2.2s cubic-bezier(0.16,1,0.3,1) forwards;';const em=document.createElement('span');em.style.cssText='font-size:36px;filter:drop-shadow(0 4px 12px rgba(0,0,0,0.75));';em.textContent=String(c.emoji);const who=document.createElement('span');who.style.cssText='font-size:11px;font-weight:700;color:#fff;background:rgba(11,12,16,0.78);padding:2px 8px;border-radius:999px;font-family:Segoe UI,sans-serif;';who.textContent=String(c.senderName||'');el.append(em,who);(document.body||document.documentElement).appendChild(el);setTimeout(()=>el.remove(),2250);}}}).catch(()=>{});},500);
+})();"#;
+            let mut yt_builder = tauri::webview::WebviewBuilder::new(
+                "youtube_stage",
+                WebviewUrl::External(yt_url),
+            )
+            .initialization_script(yt_init_script);
+            if let Some(ref prof) = shared_profile {
+                yt_builder = yt_builder.data_directory(prof.clone());
+            }
+            if let Ok(yt_wv) = window.add_child(
+                yt_builder,
+                tauri::LogicalPosition::new(320.0, 90.0),
+                tauri::LogicalSize::new(860.0, 640.0),
+            ) {
+                let _ = yt_wv.hide();
             }
 
             let ui_resize = ui_wv.clone();

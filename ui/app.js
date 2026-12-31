@@ -634,6 +634,9 @@
     if (prevTab && prevTab.appId === 'tiktok-scroller' && (!nextTab || nextTab.appId !== 'tiktok-scroller')) {
       invoke('tiktok_stage_hide').catch(() => {});
     }
+    if (prevTab && prevTab.appId === 'youtube-pip' && (!nextTab || nextTab.appId !== 'youtube-pip')) {
+      invoke('youtube_stage_hide').catch(() => {});
+    }
 
     activeTabId = targetId;
 
@@ -646,13 +649,14 @@
 
     if (nextTab) {
       applyThemeVars(nextTab.appId);
-      if (nextTab.appId === 'tiktok-scroller') {
+      if (nextTab.appId === 'tiktok-scroller' || nextTab.appId === 'youtube-pip') {
         try {
           nextTab.iframe.contentWindow?.postMessage({ type: 'ms-tab-activated' }, '*');
         } catch {}
       }
     } else {
       invoke('tiktok_stage_hide').catch(() => {});
+      invoke('youtube_stage_hide').catch(() => {});
       applyThemeVars(selectedAppId);
     }
 
@@ -686,6 +690,8 @@
     const [tab] = openTabs.splice(idx, 1);
     if (tab.appId === 'tiktok-scroller') {
       invoke('tiktok_stage_hide').catch(() => {});
+    } else if (tab.appId === 'youtube-pip') {
+      invoke('youtube_stage_hide').catch(() => {});
     }
     try {
       tab.iframe.src = 'about:blank';
@@ -751,25 +757,40 @@
     }
   });
 
-  // Bridge postMessage commands from embedded TikTok Scroller iframe to MediaSource's native tiktok_stage child webview
+  // Bridge postMessage commands from embedded service iframes to native child webviews (tiktok_stage / youtube_stage)
   window.addEventListener('message', (ev) => {
     const d = ev.data;
-    if (!d || d.type !== 'tt-hub-ctrl' || typeof d.cmd !== 'string') return;
+    if (!d || typeof d.cmd !== 'string') return;
     const activeTab = openTabs.find((t) => t.id === activeTabId);
     const cmd = d.cmd;
-    if (cmd.startsWith('tiktok-show')) {
-      if (!activeTab || activeTab.appId !== 'tiktok-scroller') return;
-      const q = new URLSearchParams(cmd.split('?')[1] || '');
-      invoke('tiktok_stage_show', {
-        x: Number(q.get('x')) || 340,
-        y: Number(q.get('y')) || 90,
-        w: Number(q.get('w')) || 700,
-        h: Number(q.get('h')) || 580,
-      }).catch(() => {});
-    } else if (cmd.startsWith('tiktok-hide')) {
-      invoke('tiktok_stage_hide').catch(() => {});
-    } else if (cmd.startsWith('tiktok-pip')) {
-      invoke('tiktok_stage_pip').catch(() => {});
+    if (d.type === 'tt-hub-ctrl') {
+      if (cmd.startsWith('tiktok-show')) {
+        if (!activeTab || activeTab.appId !== 'tiktok-scroller') return;
+        const q = new URLSearchParams(cmd.split('?')[1] || '');
+        invoke('tiktok_stage_show', {
+          x: Number(q.get('x')) || 340,
+          y: Number(q.get('y')) || 90,
+          w: Number(q.get('w')) || 700,
+          h: Number(q.get('h')) || 580,
+        }).catch(() => {});
+      } else if (cmd.startsWith('tiktok-hide')) {
+        invoke('tiktok_stage_hide').catch(() => {});
+      } else if (cmd.startsWith('tiktok-pip')) {
+        invoke('tiktok_stage_pip').catch(() => {});
+      }
+    } else if (d.type === 'yt-hub-ctrl') {
+      if (cmd.startsWith('youtube-show')) {
+        if (!activeTab || activeTab.appId !== 'youtube-pip') return;
+        const q = new URLSearchParams(cmd.split('?')[1] || '');
+        invoke('youtube_stage_show', {
+          x: Number(q.get('x')) || 320,
+          y: Number(q.get('y')) || 50,
+          w: Number(q.get('w')) || 840,
+          h: Number(q.get('h')) || 640,
+        }).catch(() => {});
+      } else if (cmd.startsWith('youtube-hide')) {
+        invoke('youtube_stage_hide').catch(() => {});
+      }
     }
   });
 
