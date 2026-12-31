@@ -790,6 +790,19 @@
         }).catch(() => {});
       } else if (cmd.startsWith('youtube-hide')) {
         invoke('youtube_stage_hide').catch(() => {});
+      } else if (cmd.startsWith('youtube-fullscreen')) {
+        const on = cmd.includes('on=1');
+        invoke('youtube_stage_fullscreen', { enabled: on })
+          .then(() => {
+            if (!on && activeTab && activeTab.appId === 'youtube-pip') {
+              setTimeout(() => {
+                try { activeTab.iframe.contentWindow?.postMessage({ type: 'ms-tab-activated' }, '*'); } catch {}
+              }, 120);
+            }
+          })
+          .catch(() => {});
+      } else if (cmd === 'youtube-focus') {
+        invoke('youtube_stage_focus').catch(() => {});
       }
     }
   });
