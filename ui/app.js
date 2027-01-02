@@ -41,7 +41,7 @@
       badgeUpdate: 'Update Available',
       badgeAvailable: 'Available',
       badgeSoon: 'Coming Soon',
-      btnLaunch: 'Launch',
+      btnLaunch: 'Open',
       btnInstall: 'Install',
       btnUpdate: 'Update',
       btnUninstall: 'Uninstall',
@@ -108,7 +108,7 @@
       badgeUpdate: 'Доступно обновление',
       badgeAvailable: 'Доступно',
       badgeSoon: 'Скоро',
-      btnLaunch: 'Запустить',
+      btnLaunch: 'Открыть',
       btnInstall: 'Скачать и установить',
       btnUpdate: 'Обновить',
       btnUninstall: 'Удалить',
@@ -403,18 +403,8 @@
       launchBtn.type = 'button';
       launchBtn.className = 'btn btn-primary';
       launchBtn.textContent = `▶ ${t('btnLaunch')}`;
-      launchBtn.onclick = (e) => handleLaunch(app.id, { forceNew: Boolean(e.ctrlKey) });
+      launchBtn.onclick = () => handleLaunch(app.id, { forceNew: true });
       el.heroActions.appendChild(launchBtn);
-
-      if (hubState?.launchInHub !== false) {
-        const newTabBtn = document.createElement('button');
-        newTabBtn.type = 'button';
-        newTabBtn.className = 'btn btn-secondary';
-        newTabBtn.textContent = '+ Tab';
-        newTabBtn.title = lang === 'ru' ? 'Открыть ещё одну вкладку этого сервиса' : 'Open another tab of this service';
-        newTabBtn.onclick = () => handleLaunch(app.id, { forceNew: true });
-        el.heroActions.appendChild(newTabBtn);
-      }
 
       const updBtn = document.createElement('button');
       updBtn.type = 'button';
@@ -487,8 +477,6 @@
     foot.appendChild(ver);
 
     if (app.installed) {
-      const btnWrap = document.createElement('div');
-      btnWrap.className = 'card-btn-row';
       const quickBtn = document.createElement('button');
       quickBtn.type = 'button';
       quickBtn.className = app.updateAvailable ? 'btn btn-update-ready btn-sm' : 'btn btn-primary btn-sm';
@@ -496,23 +484,9 @@
       quickBtn.onclick = (e) => {
         e.stopPropagation();
         if (app.updateAvailable) handleInstallOrUpdate(app.id);
-        else handleLaunch(app.id, { forceNew: Boolean(e.ctrlKey) });
+        else handleLaunch(app.id, { forceNew: true });
       };
-      btnWrap.appendChild(quickBtn);
-
-      if (!app.updateAvailable && hubState?.launchInHub !== false) {
-        const dupCardBtn = document.createElement('button');
-        dupCardBtn.type = 'button';
-        dupCardBtn.className = 'btn btn-secondary btn-sm btn-plus-tab';
-        dupCardBtn.textContent = '+';
-        dupCardBtn.title = lang === 'ru' ? 'Открыть в новой вкладке' : 'Open in new tab';
-        dupCardBtn.onclick = (e) => {
-          e.stopPropagation();
-          handleLaunch(app.id, { forceNew: true });
-        };
-        btnWrap.appendChild(dupCardBtn);
-      }
-      foot.appendChild(btnWrap);
+      foot.appendChild(quickBtn);
     }
 
     card.append(top, title, desc, foot);
@@ -629,16 +603,6 @@
       title.className = 'tab-title';
       title.textContent = tab.title;
 
-      const dupBtn = document.createElement('button');
-      dupBtn.type = 'button';
-      dupBtn.className = 'tab-dup-btn';
-      dupBtn.textContent = '+';
-      dupBtn.title = lang === 'ru' ? 'Открыть ещё одну вкладку этого сервиса' : 'Open another tab of this service';
-      dupBtn.onclick = (e) => {
-        e.stopPropagation();
-        handleLaunch(tab.appId, { forceNew: true });
-      };
-
       const closeBtn = document.createElement('button');
       closeBtn.type = 'button';
       closeBtn.className = 'tab-close-btn';
@@ -657,9 +621,24 @@
         }
       };
 
-      btn.append(icoEl, title, dupBtn, closeBtn);
+      btn.append(icoEl, title, closeBtn);
       el.openTabsList.appendChild(btn);
     }
+  }
+
+  const MAX_STAGE_SLOTS = {
+    'youtube-pip': 4,
+    'tiktok-scroller': 3,
+  };
+
+  function allocStageSlot(appId) {
+    const limit = MAX_STAGE_SLOTS[appId] || 0;
+    if (!limit) return 0;
+    const used = new Set(openTabs.filter((t) => t.appId === appId).map((t) => t.stageSlot));
+    for (let i = 0; i < limit; i++) {
+      if (!used.has(i)) return i;
+    }
+    return -1;
   }
 
   function activateTab(tabId) {
@@ -669,10 +648,10 @@
 
     if (prevTab && prevTab.id !== targetId) {
       if (prevTab.appId === 'tiktok-scroller') {
-        invoke('tiktok_stage_hide').catch(() => {});
+        invoke('tiktok_stage_hide', { slot: prevTab.stageSlot }).catch(() => {});
       }
       if (prevTab.appId === 'youtube-pip') {
-        invoke('youtube_stage_hide').catch(() => {});
+        invoke('youtube_stage_hide', { slot: prevTab.stageSlot }).catch(() => {});
       }
     }
 
@@ -693,21 +672,32 @@
         } catch {}
       }
     } else {
-      invoke('tiktok_stage_hide').catch(() => {});
-      invoke('youtube_stage_hide').catch(() => {});
+      invoke('tiktok_stage_hide', { slot: null }).catch(() => {});
+      invoke('youtube_stage_hide', { slot: null }).catch(() => {});
       applyThemeVars(selectedAppId);
     }
 
     renderTabStrip();
   }
 
-  function openOrFocusTab({ appId, title, url, forceNew = false }) {
+  function openOrFocusTab({ appId, title, url, forceNew = true }) {
     if (!forceNew) {
       const existing = openTabs.find((t) => t.appId === appId);
       if (existing) {
         activateTab(existing.id);
         return;
       }
+    }
+    const stageSlot = allocStageSlot(appId);
+    if (stageSlot < 0) {
+      const maxN = MAX_STAGE_SLOTS[appId] || 4;
+      showToast(
+        lang === 'ru'
+          ? `Максимум ${maxN} независимых вкладок для этого сервиса`
+          : `Maximum ${maxN} independent tabs for this service`,
+        3000
+      );
+      return;
     }
     tabSeq += 1;
     const sameAppCount = openTabs.filter((t) => t.appId === appId).length;
@@ -720,7 +710,7 @@
     iframe.hidden = true;
     el.tabsViewport?.appendChild(iframe);
 
-    openTabs.push({ id, appId, title: displayTitle, url, iframe });
+    openTabs.push({ id, appId, stageSlot, title: displayTitle, url, iframe });
     activateTab(id);
   }
 
@@ -728,11 +718,10 @@
     const idx = openTabs.findIndex((t) => t.id === tabId);
     if (idx === -1) return;
     const [tab] = openTabs.splice(idx, 1);
-    const hasMoreOfSame = openTabs.some((t) => t.appId === tab.appId);
     if (tab.appId === 'tiktok-scroller') {
-      invoke(hasMoreOfSame ? 'tiktok_stage_hide' : 'tiktok_stage_unload').catch(() => {});
+      invoke('tiktok_stage_unload', { slot: tab.stageSlot }).catch(() => {});
     } else if (tab.appId === 'youtube-pip') {
-      invoke(hasMoreOfSame ? 'youtube_stage_hide' : 'youtube_stage_unload').catch(() => {});
+      invoke('youtube_stage_unload', { slot: tab.stageSlot }).catch(() => {});
     }
     try {
       tab.iframe.src = 'about:blank';
@@ -747,7 +736,7 @@
     }
   }
 
-  async function handleLaunch(appId, { forceNew = false } = {}) {
+  async function handleLaunch(appId, { forceNew = true } = {}) {
     try {
       const res = await invoke('launch_app', { appId });
       if (res && res.embedded && res.url && el.tabsViewport) {
@@ -803,6 +792,8 @@
     const d = ev.data;
     if (!d || typeof d.cmd !== 'string') return;
     const activeTab = openTabs.find((t) => t.id === activeTabId);
+    const senderTab = openTabs.find((t) => t.iframe.contentWindow === ev.source);
+    if (senderTab && activeTab && senderTab.id !== activeTab.id) return;
     const cmd = d.cmd;
     const numParam = (val, fallback) => {
       if (val === null || val === '') return fallback;
@@ -814,28 +805,30 @@
         if (!activeTab || activeTab.appId !== 'tiktok-scroller') return;
         const q = new URLSearchParams(cmd.split('?')[1] || '');
         invoke('tiktok_stage_show', {
+          slot: activeTab.stageSlot ?? 0,
           x: numParam(q.get('x'), 340),
           y: numParam(q.get('y'), 90),
           w: numParam(q.get('w'), 700),
           h: numParam(q.get('h'), 580),
         }).catch(() => {});
       } else if (cmd.startsWith('tiktok-hide')) {
-        invoke('tiktok_stage_hide').catch(() => {});
+        invoke('tiktok_stage_hide', { slot: activeTab?.appId === 'tiktok-scroller' ? (activeTab.stageSlot ?? 0) : null }).catch(() => {});
       } else if (cmd.startsWith('tiktok-pip')) {
-        invoke('tiktok_stage_pip').catch(() => {});
+        invoke('tiktok_stage_pip', { slot: activeTab?.stageSlot ?? 0 }).catch(() => {});
       }
     } else if (d.type === 'yt-hub-ctrl') {
       if (cmd.startsWith('youtube-show')) {
         if (!activeTab || activeTab.appId !== 'youtube-pip') return;
         const q = new URLSearchParams(cmd.split('?')[1] || '');
         invoke('youtube_stage_show', {
+          slot: activeTab.stageSlot ?? 0,
           x: numParam(q.get('x'), 320),
           y: numParam(q.get('y'), 50),
           w: numParam(q.get('w'), 840),
           h: numParam(q.get('h'), 640),
         }).catch(() => {});
       } else if (cmd.startsWith('youtube-hide')) {
-        invoke('youtube_stage_hide').catch(() => {});
+        invoke('youtube_stage_hide', { slot: activeTab?.appId === 'youtube-pip' ? (activeTab.stageSlot ?? 0) : null }).catch(() => {});
       } else if (cmd.startsWith('youtube-fullscreen')) {
         const on = cmd.includes('on=1');
         invoke('youtube_stage_fullscreen', { enabled: on })

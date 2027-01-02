@@ -165,9 +165,21 @@ fn run_hidden_cmd(program: &str, args: &[&str], cwd: Option<&Path>) -> Result<St
     }
 }
 
+const MAX_TT_SLOTS: usize = 3;
+const MAX_YT_SLOTS: usize = 4;
 static PREREQS_CACHE: Mutex<Option<PrereqStatus>> = Mutex::new(None);
-static TT_STAGE_LOADED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-static YT_STAGE_LOADED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static TT_SLOT_LOADED: [std::sync::atomic::AtomicBool; MAX_TT_SLOTS] = [
+    std::sync::atomic::AtomicBool::new(false),
+    std::sync::atomic::AtomicBool::new(false),
+    std::sync::atomic::AtomicBool::new(false),
+];
+static YT_SLOT_LOADED: [std::sync::atomic::AtomicBool; MAX_YT_SLOTS] = [
+    std::sync::atomic::AtomicBool::new(false),
+    std::sync::atomic::AtomicBool::new(false),
+    std::sync::atomic::AtomicBool::new(false),
+    std::sync::atomic::AtomicBool::new(false),
+];
+static ACTIVE_YT_SLOT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 
 fn check_prereqs_fresh() -> PrereqStatus {
     let (node_version, ytdlp_version) = std::thread::scope(|s| {
@@ -967,13 +979,23 @@ async fn install_prerequisite(tool: String) -> Result<HubState, String> {
 #[tauri::command]
 async fn tiktok_stage_show(
     window: tauri::Window,
+    slot: Option<usize>,
     x: f64,
     y: f64,
     w: f64,
     h: f64,
 ) -> Result<(), String> {
-    if let Some(tt) = window.get_webview("tiktok_stage") {
-        if !TT_STAGE_LOADED.swap(true, std::sync::atomic::Ordering::SeqCst) {
+    let idx = slot.unwrap_or(0).min(MAX_TT_SLOTS - 1);
+    for i in 0..MAX_TT_SLOTS {
+        if i != idx {
+            if let Some(other) = window.get_webview(&format!("tiktok_stage_{}", i)) {
+                let _ = other.eval("window.__ttStageHidden=true;document.querySelectorAll('video').forEach(v=>{try{v.pause();}catch{}});");
+                let _ = other.hide();
+            }
+        }
+    }
+    if let Some(tt) = window.get_webview(&format!("tiktok_stage_{}", idx)) {
+        if !TT_SLOT_LOADED[idx].swap(true, std::sync::atomic::Ordering::SeqCst) {
             if let Ok(u) = "https://www.tiktok.com/foryou".parse() {
                 let _ = tt.navigate(u);
             }
@@ -987,18 +1009,25 @@ async fn tiktok_stage_show(
 }
 
 #[tauri::command]
-async fn tiktok_stage_hide(window: tauri::Window) -> Result<(), String> {
-    if let Some(tt) = window.get_webview("tiktok_stage") {
-        let _ = tt.eval("window.__ttStageHidden=true;document.querySelectorAll('video').forEach(v=>{try{v.pause();}catch{}});");
-        let _ = tt.hide();
+async fn tiktok_stage_hide(window: tauri::Window, slot: Option<usize>) -> Result<(), String> {
+    let range = match slot {
+        Some(i) => i.min(MAX_TT_SLOTS - 1)..(i.min(MAX_TT_SLOTS - 1) + 1),
+        None => 0..MAX_TT_SLOTS,
+    };
+    for i in range {
+        if let Some(tt) = window.get_webview(&format!("tiktok_stage_{}", i)) {
+            let _ = tt.eval("window.__ttStageHidden=true;document.querySelectorAll('video').forEach(v=>{try{v.pause();}catch{}});");
+            let _ = tt.hide();
+        }
     }
     Ok(())
 }
 
 #[tauri::command]
-async fn tiktok_stage_unload(window: tauri::Window) -> Result<(), String> {
-    TT_STAGE_LOADED.store(false, std::sync::atomic::Ordering::SeqCst);
-    if let Some(tt) = window.get_webview("tiktok_stage") {
+async fn tiktok_stage_unload(window: tauri::Window, slot: Option<usize>) -> Result<(), String> {
+    let idx = slot.unwrap_or(0).min(MAX_TT_SLOTS - 1);
+    TT_SLOT_LOADED[idx].store(false, std::sync::atomic::Ordering::SeqCst);
+    if let Some(tt) = window.get_webview(&format!("tiktok_stage_{}", idx)) {
         let _ = tt.eval("window.__ttStageHidden=true;document.querySelectorAll('video').forEach(v=>{try{v.pause();}catch{}});");
         let _ = tt.hide();
         if let Ok(u) = "about:blank".parse() {
@@ -1009,8 +1038,9 @@ async fn tiktok_stage_unload(window: tauri::Window) -> Result<(), String> {
 }
 
 #[tauri::command]
-async fn tiktok_stage_pip(window: tauri::Window) -> Result<(), String> {
-    if let Some(tt) = window.get_webview("tiktok_stage") {
+async fn tiktok_stage_pip(window: tauri::Window, slot: Option<usize>) -> Result<(), String> {
+    let idx = slot.unwrap_or(0).min(MAX_TT_SLOTS - 1);
+    if let Some(tt) = window.get_webview(&format!("tiktok_stage_{}", idx)) {
         let js = "(()=>{const u=/\\/video\\/\\d+/i.test(location.href)?location.href:'https://www.tiktok.com/foryou';document.querySelectorAll('video').forEach(v=>{try{v.pause();}catch{}});fetch('http://127.0.0.1:47832/api/doomscroll/config',{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify({source:'tiktok-live'})}).then(()=>fetch('http://127.0.0.1:47832/api/doomscroll/launch-tauri',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({targetUrl:u})})).catch(()=>{});})();";
         let _ = tt.eval(js);
     }
@@ -1020,6 +1050,7 @@ async fn tiktok_stage_pip(window: tauri::Window) -> Result<(), String> {
 #[tauri::command]
 async fn youtube_stage_show(
     window: tauri::Window,
+    slot: Option<usize>,
     x: f64,
     y: f64,
     w: f64,
@@ -1028,8 +1059,18 @@ async fn youtube_stage_show(
     if YT_BORDERLESS_FS.load(std::sync::atomic::Ordering::SeqCst) {
         return Ok(());
     }
-    if let Some(yt) = window.get_webview("youtube_stage") {
-        if !YT_STAGE_LOADED.swap(true, std::sync::atomic::Ordering::SeqCst) {
+    let idx = slot.unwrap_or(0).min(MAX_YT_SLOTS - 1);
+    ACTIVE_YT_SLOT.store(idx, std::sync::atomic::Ordering::SeqCst);
+    for i in 0..MAX_YT_SLOTS {
+        if i != idx {
+            if let Some(other) = window.get_webview(&format!("youtube_stage_{}", i)) {
+                let _ = other.eval("window.__ytStageHidden=true;");
+                let _ = other.hide();
+            }
+        }
+    }
+    if let Some(yt) = window.get_webview(&format!("youtube_stage_{}", idx)) {
+        if !YT_SLOT_LOADED[idx].swap(true, std::sync::atomic::Ordering::SeqCst) {
             if let Ok(u) = "https://www.youtube.com/".parse() {
                 let _ = yt.navigate(u);
             }
@@ -1043,19 +1084,28 @@ async fn youtube_stage_show(
 }
 
 #[tauri::command]
-async fn youtube_stage_hide(window: tauri::Window) -> Result<(), String> {
-    if let Some(yt) = window.get_webview("youtube_stage") {
-        let _ = yt.eval("window.__ytStageHidden=true;document.querySelectorAll('video').forEach(v=>{try{v.pause();}catch{}});");
-        let _ = yt.hide();
+async fn youtube_stage_hide(window: tauri::Window, slot: Option<usize>) -> Result<(), String> {
+    let range = match slot {
+        Some(i) => i.min(MAX_YT_SLOTS - 1)..(i.min(MAX_YT_SLOTS - 1) + 1),
+        None => 0..MAX_YT_SLOTS,
+    };
+    for i in range {
+        if let Some(yt) = window.get_webview(&format!("youtube_stage_{}", i)) {
+            let _ = yt.eval("window.__ytStageHidden=true;");
+            let _ = yt.hide();
+        }
     }
     Ok(())
 }
 
 #[tauri::command]
-async fn youtube_stage_unload(window: tauri::Window) -> Result<(), String> {
-    YT_STAGE_LOADED.store(false, std::sync::atomic::Ordering::SeqCst);
-    YT_BORDERLESS_FS.store(false, std::sync::atomic::Ordering::SeqCst);
-    if let Some(yt) = window.get_webview("youtube_stage") {
+async fn youtube_stage_unload(window: tauri::Window, slot: Option<usize>) -> Result<(), String> {
+    let idx = slot.unwrap_or(0).min(MAX_YT_SLOTS - 1);
+    YT_SLOT_LOADED[idx].store(false, std::sync::atomic::Ordering::SeqCst);
+    if ACTIVE_YT_SLOT.load(std::sync::atomic::Ordering::SeqCst) == idx {
+        YT_BORDERLESS_FS.store(false, std::sync::atomic::Ordering::SeqCst);
+    }
+    if let Some(yt) = window.get_webview(&format!("youtube_stage_{}", idx)) {
         let _ = yt.eval("window.__ytStageHidden=true;document.querySelectorAll('video').forEach(v=>{try{v.pause();}catch{}});");
         let _ = yt.hide();
         if let Ok(u) = "about:blank".parse() {
@@ -1091,7 +1141,8 @@ async fn youtube_stage_fullscreen(window: tauri::Window, enabled: bool) -> Resul
             let ms = *mon.size();
             let _ = window.set_position(tauri::PhysicalPosition::new(mp.x, mp.y));
             let _ = window.set_size(tauri::PhysicalSize::new(ms.width, ms.height));
-            if let Some(yt) = window.get_webview("youtube_stage") {
+            let active_yt_label = format!("youtube_stage_{}", ACTIVE_YT_SLOT.load(std::sync::atomic::Ordering::SeqCst));
+            if let Some(yt) = window.get_webview(&active_yt_label) {
                 let _ = yt.set_position(tauri::PhysicalPosition::new(0, 0));
                 let _ = yt.set_size(tauri::PhysicalSize::new(ms.width, ms.height));
                 let _ = yt.show();
@@ -1242,21 +1293,23 @@ document.addEventListener('visibilitychange',()=>{if(document.visibilityState!==
 setInterval(()=>{if(window.__ttStageHidden||document.visibilityState!=='visible')return;const v=findActiveVideo();if(!v)return;const info=extractInfo(v);if(!info.url)return;const now=Date.now();const changed=info.url!==lastUrl||(now>=suppressUntil&&Boolean(v.paused)!==lastPaused);if(changed||now-lastPushAt>=1100){lastUrl=info.url;lastPaused=Boolean(v.paused);lastPushAt=now;const upcoming=[];try{const cm=info.url.match(/\/(?:video|photo)\/(\d+)/i);const cid=cm?cm[1]:'';if(cid&&feedItems.length>0){const fi=feedItems.findIndex(it=>it.id===cid);if(fi>=0){for(let k=1;k<=3&&fi+k<feedItems.length;k++){const nxt=feedItems[fi+k];upcoming.push('https://www.tiktok.com/@'+(nxt.author||'i')+'/video/'+nxt.id);}}}}catch{}fetch(API+'/api/together/tiktok-live-state',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({url:info.url,author:info.author,title:info.title,paused:Boolean(v.paused),currentTime:Number.isFinite(v.currentTime)?v.currentTime:0,upcoming})}).catch(()=>{});}},750);
 setInterval(()=>{if(window.__ttStageHidden||document.visibilityState!=='visible')return;fetch(API+'/api/together/tiktok-live-cmd?since='+lastCmdId).then(r=>r.ok?r.json():null).then(d=>{if(!d||!Array.isArray(d.commands)||d.commands.length===0)return;lastCmdId=d.latestId||lastCmdId;for(const c of d.commands){if(c.cmd==='playback'){const v=findActiveVideo();if(!v)continue;suppressUntil=Date.now()+900;if(typeof c.currentTime==='number'&&Number.isFinite(c.currentTime)&&(c.seek||Math.abs(v.currentTime-c.currentTime)>0.45)){try{v.currentTime=c.currentTime;}catch{}}if(c.paused){try{v.pause();}catch{}lastPaused=true;}else{try{v.play().catch(()=>{});}catch{}lastPaused=false;}}else if(c.cmd==='step'){const key=c.delta>0?'ArrowDown':'ArrowUp';const code=c.delta>0?40:38;document.dispatchEvent(new KeyboardEvent('keydown',{key,code:key,keyCode:code,which:code,bubbles:true}));}else if(c.cmd==='reaction'&&c.emoji){if(!document.getElementById('__tt-tg-react-css')){const st=document.createElement('style');st.id='__tt-tg-react-css';st.textContent='@keyframes __ttTgFly{0%{opacity:0;transform:translate(0,14px) scale(0.5)}16%{opacity:1;transform:translate(calc(var(--d,0px)*0.25),-36px) scale(1.15)}80%{opacity:1}100%{opacity:0;transform:translate(var(--d,0px),-300px) scale(0.95)}}';(document.head||document.documentElement).appendChild(st);}const el=document.createElement('div');const lp=18+Math.random()*64;const dr=Math.round((Math.random()-0.5)*80);el.style.cssText='position:fixed;bottom:92px;left:'+lp+'%;z-index:2147483647;pointer-events:none;display:flex;flex-direction:column;align-items:center;gap:2px;--d:'+dr+'px;animation:__ttTgFly 2.2s cubic-bezier(0.16,1,0.3,1) forwards;';const em=document.createElement('span');em.style.cssText='font-size:36px;filter:drop-shadow(0 4px 12px rgba(0,0,0,0.75));';em.textContent=String(c.emoji);const who=document.createElement('span');who.style.cssText='font-size:11px;font-weight:700;color:#fff;background:rgba(11,12,16,0.78);padding:2px 8px;border-radius:999px;font-family:Segoe UI,sans-serif;white-space:nowrap;';who.textContent=String(c.senderName||'');el.append(em,who);(document.body||document.documentElement).appendChild(el);setTimeout(()=>el.remove(),2250);}}}).catch(()=>{});},500);
 })();"#;
-            let mut tt_builder = tauri::webview::WebviewBuilder::new(
-                "tiktok_stage",
-                WebviewUrl::External(blank_url.clone()),
-            )
-            .additional_browser_args(WV_ARGS)
-            .initialization_script(tt_init_script);
-            if let Some(ref prof) = shared_profile {
-                tt_builder = tt_builder.data_directory(prof.clone());
-            }
-            if let Ok(tt_wv) = window.add_child(
-                tt_builder,
-                tauri::LogicalPosition::new(340.0, 120.0),
-                tauri::LogicalSize::new(820.0, 620.0),
-            ) {
-                let _ = tt_wv.hide();
+            for slot in 0..MAX_TT_SLOTS {
+                let mut tt_builder = tauri::webview::WebviewBuilder::new(
+                    format!("tiktok_stage_{}", slot),
+                    WebviewUrl::External(blank_url.clone()),
+                )
+                .additional_browser_args(WV_ARGS)
+                .initialization_script(tt_init_script);
+                if let Some(ref prof) = shared_profile {
+                    tt_builder = tt_builder.data_directory(prof.clone());
+                }
+                if let Ok(tt_wv) = window.add_child(
+                    tt_builder,
+                    tauri::LogicalPosition::new(340.0, 120.0),
+                    tauri::LogicalSize::new(820.0, 620.0),
+                ) {
+                    let _ = tt_wv.hide();
+                }
             }
 
             // Pre-create hidden youtube_stage on about:blank (0 MB RAM & <5ms startup; lazy-navigates on first open!)
@@ -1287,21 +1340,23 @@ const pushMainState=(extra={})=>{const vid=getVidId();const v=document.querySele
 setInterval(()=>{if(window.__ytStageHidden||document.visibilityState!=='visible')return;const vid=getVidId();if(!vid){if(lastVid){lastVid='';lastPaused=null;showPipBadge(false);inPipMirror=false;fetch(API+'/api/yt/live-state',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({videoId:'',source:'youtube-stage'})}).catch(()=>{});}return;}const v=document.querySelector('video.html5-main-video')||document.querySelector('video');if(!v)return;if(boundMainVid!==v){boundMainVid=v;v.addEventListener('seeked',()=>{if(Date.now()>=suppressUntil)pushMainState({seek:true});});v.addEventListener('pause',()=>{if(Date.now()>=suppressUntil)pushMainState({pauseChanged:true});});v.addEventListener('play',()=>{if(Date.now()>=suppressUntil)pushMainState({pauseChanged:true});});}const now=Date.now();const pauseChanged=now>=suppressUntil&&lastPaused!==null&&Boolean(v.paused)!==lastPaused;if(vid!==lastVid||pauseChanged||now-lastPush>=1100){pushMainState({pauseChanged});}},700);
 setInterval(()=>{if(window.__ytStageHidden||document.visibilityState!=='visible')return;fetch(API+'/api/yt/live-cmd?since='+lastCmdId).then(r=>r.ok?r.json():null).then(d=>{if(!d||!Array.isArray(d.commands)||d.commands.length===0)return;lastCmdId=d.latestId||lastCmdId;for(const c of d.commands){if(c.target&&c.target!=='all'&&c.target!=='youtube-stage')continue;const v=document.querySelector('video.html5-main-video')||document.querySelector('video');if(c.cmd==='enter_pip_mode'){inPipMirror=true;suppressUntil=Date.now()+1200;if(v){try{v.pause();}catch{}lastPaused=true;}showPipBadge(true);}else if(c.cmd==='exit_pip_mode'){inPipMirror=false;showPipBadge(false);}else if(c.cmd==='pause_main'){if(v){try{v.pause();}catch{}lastPaused=true;}}else if(c.cmd==='resume_main'){inPipMirror=false;showPipBadge(false);suppressUntil=Date.now()+1800;if(c.videoId&&c.videoId!==getVidId()){location.href='https://www.youtube.com/watch?v='+encodeURIComponent(c.videoId)+'&t='+Math.floor(c.currentTime||0)+'s';}else if(v){try{v.muted=false;if(v.volume===0)v.volume=0.85;const mb=document.querySelector('.ytp-mute-button');if(mb&&/unmute|включить звук/i.test((mb.getAttribute('aria-label')||mb.getAttribute('data-title-no-tooltip')||''))){mb.click();}if(typeof c.currentTime==='number'&&Number.isFinite(c.currentTime))v.currentTime=c.currentTime;v.play().catch(()=>{});lastPaused=false;}catch{}}}else if(c.cmd==='open_video'&&c.videoId&&c.videoId!==getVidId()){suppressUntil=Date.now()+2000;location.href='https://www.youtube.com/watch?v='+encodeURIComponent(c.videoId);}else if(c.cmd==='playback'&&v){suppressUntil=Date.now()+1000;if(typeof c.currentTime==='number'&&Number.isFinite(c.currentTime)){const diff=c.currentTime-(v.currentTime||0);if(c.seek||Math.abs(diff)>2.4){try{v.currentTime=c.currentTime;v.playbackRate=1;}catch{}}else if(!c.paused&&Math.abs(diff)>0.4){v.playbackRate=diff>0?1.08:0.93;}else{v.playbackRate=1;}}if(c.paused){try{v.pause();}catch{}lastPaused=true;}else{try{v.play().catch(()=>{});}catch{}lastPaused=false;}}else if(c.cmd==='reaction'&&c.emoji){if(!document.getElementById('__yt-tg-rcss')){const st=document.createElement('style');st.id='__yt-tg-rcss';st.textContent='@keyframes __ytTgFly{0%{opacity:0;transform:translate(0,14px) scale(0.5)}16%{opacity:1;transform:translate(calc(var(--d,0px)*0.25),-36px) scale(1.15)}80%{opacity:1}100%{opacity:0;transform:translate(var(--d,0px),-300px) scale(0.95)}}';(document.head||document.documentElement).appendChild(st);}const el=document.createElement('div');const lp=18+Math.random()*64,dr=Math.round((Math.random()-0.5)*80);el.style.cssText='position:fixed;bottom:92px;left:'+lp+'%;z-index:2147483647;pointer-events:none;display:flex;flex-direction:column;align-items:center;gap:2px;--d:'+dr+'px;animation:__ytTgFly 2.2s cubic-bezier(0.16,1,0.3,1) forwards;';const em=document.createElement('span');em.style.cssText='font-size:36px;filter:drop-shadow(0 4px 12px rgba(0,0,0,0.75));';em.textContent=String(c.emoji);const who=document.createElement('span');who.style.cssText='font-size:11px;font-weight:700;color:#fff;background:rgba(11,12,16,0.78);padding:2px 8px;border-radius:999px;font-family:Segoe UI,sans-serif;';who.textContent=String(c.senderName||'');el.append(em,who);(document.body||document.documentElement).appendChild(el);setTimeout(()=>el.remove(),2250);}}}).catch(()=>{});},500);
 })();"#;
-            let mut yt_builder = tauri::webview::WebviewBuilder::new(
-                "youtube_stage",
-                WebviewUrl::External(blank_url),
-            )
-            .additional_browser_args(WV_ARGS)
-            .initialization_script(yt_init_script);
-            if let Some(ref prof) = shared_profile {
-                yt_builder = yt_builder.data_directory(prof.clone());
-            }
-            if let Ok(yt_wv) = window.add_child(
-                yt_builder,
-                tauri::LogicalPosition::new(320.0, 90.0),
-                tauri::LogicalSize::new(860.0, 640.0),
-            ) {
-                let _ = yt_wv.hide();
+            for slot in 0..MAX_YT_SLOTS {
+                let mut yt_builder = tauri::webview::WebviewBuilder::new(
+                    format!("youtube_stage_{}", slot),
+                    WebviewUrl::External(blank_url.clone()),
+                )
+                .additional_browser_args(WV_ARGS)
+                .initialization_script(yt_init_script);
+                if let Some(ref prof) = shared_profile {
+                    yt_builder = yt_builder.data_directory(prof.clone());
+                }
+                if let Ok(yt_wv) = window.add_child(
+                    yt_builder,
+                    tauri::LogicalPosition::new(320.0, 90.0),
+                    tauri::LogicalSize::new(860.0, 640.0),
+                ) {
+                    let _ = yt_wv.hide();
+                }
             }
 
             let ui_resize = ui_wv.clone();
@@ -1310,7 +1365,8 @@ setInterval(()=>{if(window.__ytStageHidden||document.visibilityState!=='visible'
                 if let tauri::WindowEvent::Resized(size) = ev {
                     let _ = ui_resize.set_size(*size);
                     if size.width > 0 && size.height > 0 && YT_BORDERLESS_FS.load(std::sync::atomic::Ordering::SeqCst) {
-                        if let Some(yt) = win_resize.get_webview("youtube_stage") {
+                        let active_yt_label = format!("youtube_stage_{}", ACTIVE_YT_SLOT.load(std::sync::atomic::Ordering::SeqCst));
+                        if let Some(yt) = win_resize.get_webview(&active_yt_label) {
                             let _ = yt.set_position(tauri::PhysicalPosition::new(0, 0));
                             let _ = yt.set_size(*size);
                         }
