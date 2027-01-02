@@ -840,6 +840,10 @@
             }
           })
           .catch(() => {});
+      } else if (cmd === 'youtube-launch-pip') {
+        if (activeTab && activeTab.appId === 'youtube-pip') {
+          invoke('youtube_stage_launch_pip', { slot: activeTab.stageSlot ?? 0 }).catch(() => {});
+        }
       } else if (cmd === 'youtube-focus') {
         invoke('youtube_stage_focus').catch(() => {});
       }
