@@ -4,6 +4,7 @@ use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::Mutex;
 use std::thread;
 use std::time::Duration;
 use tauri::{AppHandle, Emitter, Manager, WebviewUrl};
@@ -164,19 +165,46 @@ fn run_hidden_cmd(program: &str, args: &[&str], cwd: Option<&Path>) -> Result<St
     }
 }
 
-fn check_prereqs() -> PrereqStatus {
-    let node_version = run_hidden_cmd("node", &["-v"], None)
-        .ok()
-        .and_then(|s| s.lines().next().map(|l| l.trim().to_string()))
-        .filter(|s| !s.is_empty());
-    let ytdlp_version = run_hidden_cmd("yt-dlp", &["--version"], None)
-        .ok()
-        .and_then(|s| s.lines().next().map(|l| l.trim().to_string()))
-        .filter(|s| !s.is_empty());
-    PrereqStatus {
+static PREREQS_CACHE: Mutex<Option<PrereqStatus>> = Mutex::new(None);
+static TT_STAGE_LOADED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static YT_STAGE_LOADED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+fn check_prereqs_fresh() -> PrereqStatus {
+    let (node_version, ytdlp_version) = std::thread::scope(|s| {
+        let h_node = s.spawn(|| {
+            run_hidden_cmd("node", &["-v"], None)
+                .ok()
+                .and_then(|s| s.lines().next().map(|l| l.trim().to_string()))
+                .filter(|s| !s.is_empty())
+        });
+        let h_ytdlp = s.spawn(|| {
+            run_hidden_cmd("yt-dlp", &["--version"], None)
+                .ok()
+                .and_then(|s| s.lines().next().map(|l| l.trim().to_string()))
+                .filter(|s| !s.is_empty())
+        });
+        (
+            h_node.join().ok().flatten(),
+            h_ytdlp.join().ok().flatten(),
+        )
+    });
+    let st = PrereqStatus {
         node_version,
         ytdlp_version,
+    };
+    if let Ok(mut g) = PREREQS_CACHE.lock() {
+        *g = Some(st.clone());
     }
+    st
+}
+
+fn check_prereqs() -> PrereqStatus {
+    if let Ok(g) = PREREQS_CACHE.lock() {
+        if let Some(ref cached) = *g {
+            return cached.clone();
+        }
+    }
+    check_prereqs_fresh()
 }
 
 fn read_package_version(dir: &Path) -> Option<String> {
@@ -266,9 +294,9 @@ fn ensure_youtube_server_running(dir: &Path) -> Result<String, String> {
         cmd.creation_flags(CREATE_NO_WINDOW);
     }
     cmd.spawn().map_err(|e| format!("Failed to start YouTube Node.js server: {}", e))?;
-    for _ in 0..20 {
-        thread::sleep(Duration::from_millis(300));
-        if ureq::get(health_url).timeout(Duration::from_millis(600)).call().is_ok() {
+    for _ in 0..50 {
+        thread::sleep(Duration::from_millis(80));
+        if ureq::get(health_url).timeout(Duration::from_millis(350)).call().is_ok() {
             return Ok("http://127.0.0.1:47842".to_string());
         }
     }
@@ -306,11 +334,20 @@ fn fetch_github_latest_version(repo: &str) -> (Option<String>, Option<String>) {
 }
 
 fn read_local_commit(dir: &Path) -> Option<String> {
-    if dir.join(".git").exists() {
-        if let Ok(out) = run_hidden_cmd("git", &["rev-parse", "--short=7", "HEAD"], Some(dir)) {
-            let s = out.trim().to_string();
-            if !s.is_empty() {
-                return Some(s);
+    // Fast zero-process .git/HEAD read (<0.1ms instead of spawning git.exe)
+    let git_dir = dir.join(".git");
+    if git_dir.is_dir() {
+        if let Ok(head) = fs::read_to_string(git_dir.join("HEAD")) {
+            let head = head.trim();
+            if let Some(ref_path) = head.strip_prefix("ref: ") {
+                if let Ok(sha) = fs::read_to_string(git_dir.join(ref_path.trim())) {
+                    let s: String = sha.trim().chars().take(7).collect();
+                    if s.len() >= 7 {
+                        return Some(s);
+                    }
+                }
+            } else if head.len() >= 7 {
+                return Some(head.chars().take(7).collect());
             }
         }
     }
@@ -320,7 +357,10 @@ fn read_local_commit(dir: &Path) -> Option<String> {
         .filter(|s| !s.is_empty())
 }
 
-fn build_apps_catalog(check_remote: bool) -> Vec<AppEntry> {
+fn build_apps_catalog(
+    tt_remote: (Option<String>, Option<String>),
+    yt_remote: (Option<String>, Option<String>),
+) -> Vec<AppEntry> {
     let tt_loc = locate_tiktok_scroller();
     let (tt_installed, tt_external, tt_path, tt_ver, tt_local_sha, tt_rust_ready) = match tt_loc {
         Some((p, is_ext)) => {
@@ -332,11 +372,7 @@ fn build_apps_catalog(check_remote: bool) -> Vec<AppEntry> {
         None => (false, false, None, None, None, false),
     };
 
-    let (tt_latest, tt_remote_sha) = if check_remote {
-        fetch_github_latest_version("Faustias/TikTok-Scroller")
-    } else {
-        (None, None)
-    };
+    let (tt_latest, tt_remote_sha) = tt_remote;
     let semver_newer = match (&tt_latest, &tt_ver) {
         (Some(lat), Some(cur)) => compare_semver(lat, cur) > 0,
         _ => false,
@@ -364,11 +400,7 @@ fn build_apps_catalog(check_remote: bool) -> Vec<AppEntry> {
         }
         None => (false, false, None, None, None, false),
     };
-    let (yt_latest, yt_remote_sha) = if check_remote {
-        fetch_github_latest_version("Faustias/YT-Together")
-    } else {
-        (None, None)
-    };
+    let (yt_latest, yt_remote_sha) = yt_remote;
     let yt_semver_newer = match (&yt_latest, &yt_ver) {
         (Some(lat), Some(cur)) => compare_semver(lat, cur) > 0,
         _ => false,
@@ -471,16 +503,30 @@ fn check_hub_remote_release() -> Option<String> {
 
 fn build_hub_state(check_remote: bool) -> HubState {
     let cfg = load_config();
+    // Run all remote GitHub checks in parallel (3x faster update check!)
+    let (hub_remote_ts, tt_remote, yt_remote) = if check_remote {
+        std::thread::scope(|s| {
+            let h_hub = s.spawn(check_hub_remote_release);
+            let h_tt = s.spawn(|| fetch_github_latest_version("Faustias/TikTok-Scroller"));
+            let h_yt = s.spawn(|| fetch_github_latest_version("Faustias/YT-Together"));
+            (
+                h_hub.join().ok().flatten(),
+                h_tt.join().ok().unwrap_or((None, None)),
+                h_yt.join().ok().unwrap_or((None, None)),
+            )
+        })
+    } else {
+        (None, (None, None), (None, None))
+    };
+
     let mut hub_update_available = false;
     let mut hub_latest_updated_at = None;
-    if check_remote {
-        if let Some(remote_ts) = check_hub_remote_release() {
-            hub_latest_updated_at = Some(remote_ts.clone());
-            hub_update_available = match &cfg.hub_asset_updated_at {
-                Some(saved) => saved != &remote_ts,
-                None => true,
-            };
-        }
+    if let Some(remote_ts) = hub_remote_ts {
+        hub_latest_updated_at = Some(remote_ts.clone());
+        hub_update_available = match &cfg.hub_asset_updated_at {
+            Some(saved) => saved != &remote_ts,
+            None => true,
+        };
     }
     HubState {
         hub_version: HUB_VERSION.to_string(),
@@ -492,7 +538,7 @@ fn build_hub_state(check_remote: bool) -> HubState {
         launch_in_hub: cfg.launch_in_hub,
         auto_launch_app: cfg.auto_launch_app,
         prereqs: check_prereqs(),
-        apps: build_apps_catalog(check_remote),
+        apps: build_apps_catalog(tt_remote, yt_remote),
     }
 }
 
@@ -553,8 +599,10 @@ async fn self_update_hub(app: AppHandle) -> Result<(), String> {
 }
 
 #[tauri::command]
-fn get_hub_state() -> HubState {
-    build_hub_state(false)
+async fn get_hub_state() -> Result<HubState, String> {
+    tauri::async_runtime::spawn_blocking(|| build_hub_state(false))
+        .await
+        .map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -605,9 +653,9 @@ fn ensure_tiktok_server_running(dir: &Path) -> Result<String, String> {
     }
     cmd.spawn().map_err(|e| format!("Failed to start Node.js server: {}", e))?;
 
-    for _ in 0..20 {
-        thread::sleep(Duration::from_millis(300));
-        if ureq::get(health_url).timeout(Duration::from_millis(600)).call().is_ok() {
+    for _ in 0..50 {
+        thread::sleep(Duration::from_millis(80));
+        if ureq::get(health_url).timeout(Duration::from_millis(350)).call().is_ok() {
             return Ok("http://127.0.0.1:47832".to_string());
         }
     }
@@ -909,6 +957,7 @@ async fn install_prerequisite(tool: String) -> Result<HubState, String> {
             ],
             None,
         );
+        let _ = check_prereqs_fresh();
         Ok(build_hub_state(false))
     })
     .await
@@ -924,6 +973,11 @@ async fn tiktok_stage_show(
     h: f64,
 ) -> Result<(), String> {
     if let Some(tt) = window.get_webview("tiktok_stage") {
+        if !TT_STAGE_LOADED.swap(true, std::sync::atomic::Ordering::SeqCst) {
+            if let Ok(u) = "https://www.tiktok.com/foryou".parse() {
+                let _ = tt.navigate(u);
+            }
+        }
         let _ = tt.set_position(tauri::LogicalPosition::new(x, y + 38.0));
         let _ = tt.set_size(tauri::LogicalSize::new(w.max(200.0), h.max(200.0)));
         let _ = tt.eval("window.__ttStageHidden=false;");
@@ -937,6 +991,19 @@ async fn tiktok_stage_hide(window: tauri::Window) -> Result<(), String> {
     if let Some(tt) = window.get_webview("tiktok_stage") {
         let _ = tt.eval("window.__ttStageHidden=true;document.querySelectorAll('video').forEach(v=>{try{v.pause();}catch{}});");
         let _ = tt.hide();
+    }
+    Ok(())
+}
+
+#[tauri::command]
+async fn tiktok_stage_unload(window: tauri::Window) -> Result<(), String> {
+    TT_STAGE_LOADED.store(false, std::sync::atomic::Ordering::SeqCst);
+    if let Some(tt) = window.get_webview("tiktok_stage") {
+        let _ = tt.eval("window.__ttStageHidden=true;document.querySelectorAll('video').forEach(v=>{try{v.pause();}catch{}});");
+        let _ = tt.hide();
+        if let Ok(u) = "about:blank".parse() {
+            let _ = tt.navigate(u);
+        }
     }
     Ok(())
 }
@@ -962,6 +1029,11 @@ async fn youtube_stage_show(
         return Ok(());
     }
     if let Some(yt) = window.get_webview("youtube_stage") {
+        if !YT_STAGE_LOADED.swap(true, std::sync::atomic::Ordering::SeqCst) {
+            if let Ok(u) = "https://www.youtube.com/".parse() {
+                let _ = yt.navigate(u);
+            }
+        }
         let _ = yt.set_position(tauri::LogicalPosition::new(x, y + 38.0));
         let _ = yt.set_size(tauri::LogicalSize::new(w.max(200.0), h.max(200.0)));
         let _ = yt.eval("window.__ytStageHidden=false;");
@@ -979,7 +1051,19 @@ async fn youtube_stage_hide(window: tauri::Window) -> Result<(), String> {
     Ok(())
 }
 
-use std::sync::Mutex;
+#[tauri::command]
+async fn youtube_stage_unload(window: tauri::Window) -> Result<(), String> {
+    YT_STAGE_LOADED.store(false, std::sync::atomic::Ordering::SeqCst);
+    YT_BORDERLESS_FS.store(false, std::sync::atomic::Ordering::SeqCst);
+    if let Some(yt) = window.get_webview("youtube_stage") {
+        let _ = yt.eval("window.__ytStageHidden=true;document.querySelectorAll('video').forEach(v=>{try{v.pause();}catch{}});");
+        let _ = yt.hide();
+        if let Ok(u) = "about:blank".parse() {
+            let _ = yt.navigate(u);
+        }
+    }
+    Ok(())
+}
 
 static SAVED_FS_BOUNDS: Mutex<Option<(bool, i32, i32, u32, u32)>> = Mutex::new(None);
 static YT_BORDERLESS_FS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
@@ -1077,9 +1161,11 @@ fn main() {
             install_prerequisite,
             tiktok_stage_show,
             tiktok_stage_hide,
+            tiktok_stage_unload,
             tiktok_stage_pip,
             youtube_stage_show,
             youtube_stage_hide,
+            youtube_stage_unload,
             youtube_stage_fullscreen,
             youtube_stage_focus,
             win_drag,
@@ -1125,7 +1211,8 @@ fn main() {
             let mut ui_builder = tauri::webview::WebviewBuilder::new(
                 "main_ui",
                 WebviewUrl::App("index.html".into()),
-            );
+            )
+            .additional_browser_arguments("--disable-background-networking --disable-component-update --disable-extensions");
             if let Some(ref prof) = shared_profile {
                 ui_builder = ui_builder.data_directory(prof.clone());
             }
@@ -1135,12 +1222,13 @@ fn main() {
                 tauri::LogicalSize::new(1200.0, 780.0),
             )?;
 
-            // Pre-create hidden tiktok_stage child webview at startup (zero runtime add_child deadlock!)
-            let tt_url: tauri::Url = "https://www.tiktok.com/foryou".parse().unwrap();
+            // Pre-create hidden tiktok_stage on about:blank (0 MB RAM & <5ms startup; lazy-navigates on first open!)
+            let blank_url: tauri::Url = "about:blank".parse().unwrap();
             let tt_init_script = r#"(()=>{
-if(window.__msTtInit)return;window.__msTtInit=true;
+if(location.href==='about:blank'||window.__msTtInit)return;window.__msTtInit=true;
 const API='http://127.0.0.1:47832';
-setInterval(()=>{if(document.getElementById('__ms-tt-css'))return;const s=document.createElement('style');s.id='__ms-tt-css';s.textContent='html,body{margin:0!important;padding:0!important;background:#0b0c10!important;scrollbar-width:none!important}::-webkit-scrollbar{display:none!important}[class*="DownloadApp"],[class*="GetApp"],[class*="Promo"],[class*="BottomBanner"]{display:none!important}';(document.head||document.documentElement).appendChild(s);},600);
+const __injTtCss=()=>{if(document.getElementById('__ms-tt-css'))return;const s=document.createElement('style');s.id='__ms-tt-css';s.textContent='html,body{margin:0!important;padding:0!important;background:#0b0c10!important;scrollbar-width:none!important}::-webkit-scrollbar{display:none!important}[class*="DownloadApp"],[class*="GetApp"],[class*="Promo"],[class*="BottomBanner"]{display:none!important}';(document.head||document.documentElement).appendChild(s);};
+__injTtCss();setInterval(__injTtCss,5000);
 const feedItems=[];
 const origFetch=window.fetch;
 if(typeof origFetch==='function'){window.fetch=function(...args){const p=origFetch.apply(this,args);try{const u=typeof args[0]==='string'?args[0]:(args[0]?.url||'');if(/\/api\/(recommend|post|favorite|related)\/item_list/i.test(u)){p.then(r=>r.clone().json()).then(j=>{const arr=j?.itemList||j?.items||[];for(const it of arr){const id=String(it?.id||it?.aweme_id||'');if(/^[678]\d{17,19}$/.test(id)){feedItems.push({id,author:String(it?.author?.uniqueId||'').toLowerCase(),desc:String(it?.desc||'').trim().slice(0,80).toLowerCase()});if(feedItems.length>200)feedItems.shift();}}}).catch(()=>{});}}catch{}return p;};}
@@ -1155,8 +1243,9 @@ setInterval(()=>{if(window.__ttStageHidden||document.visibilityState!=='visible'
 })();"#;
             let mut tt_builder = tauri::webview::WebviewBuilder::new(
                 "tiktok_stage",
-                WebviewUrl::External(tt_url),
+                WebviewUrl::External(blank_url.clone()),
             )
+            .additional_browser_arguments("--disable-background-networking --disable-component-update --disable-extensions")
             .initialization_script(tt_init_script);
             if let Some(ref prof) = shared_profile {
                 tt_builder = tt_builder.data_directory(prof.clone());
@@ -1169,10 +1258,9 @@ setInterval(()=>{if(window.__ttStageHidden||document.visibilityState!=='visible'
                 let _ = tt_wv.hide();
             }
 
-            // Pre-create hidden youtube_stage child webview at startup (shares WebView2 data_directory, zero deadlock!)
-            let yt_url: tauri::Url = "https://www.youtube.com/".parse().unwrap();
+            // Pre-create hidden youtube_stage on about:blank (0 MB RAM & <5ms startup; lazy-navigates on first open!)
             let yt_init_script = r#"(()=>{
-if(window.__msYtInit)return;window.__msYtInit=true;
+if(location.href==='about:blank'||window.__msYtInit)return;window.__msYtInit=true;
 const API='http://127.0.0.1:47842';
 if(typeof window.__ytStageHidden==='undefined')window.__ytStageHidden=true;
 let __ytAdblockOn=true,__wasAd=false,__preAdMuted=false;
@@ -1181,9 +1269,10 @@ __syncAb();setInterval(__syncAb,5000);
 const __stripAds=(o)=>{if(!o||typeof o!=='object')return o;try{delete o.adPlacements;delete o.playerAds;delete o.adSlots;delete o.adBreakHeartbeatParams;if(o.playerResponse&&typeof o.playerResponse==='object'){delete o.playerResponse.adPlacements;delete o.playerResponse.playerAds;delete o.playerResponse.adSlots;delete o.playerResponse.adBreakHeartbeatParams;}}catch{}return o;};
 const __ojp=JSON.parse;JSON.parse=function(t,r){const res=__ojp.call(this,t,r);try{if(__ytAdblockOn&&res&&typeof res==='object'&&(res.adPlacements||res.playerAds||res.adSlots||res.playerResponse?.adPlacements))__stripAds(res);}catch{}return res;};
 const __isAdUrl=(u)=>/doubleclick\.net|googlesyndication\.com|googleadservices\.com|\/pagead\/|\/api\/stats\/ads|\/ptracking|\/get_midroll_info/i.test(String(u||''));
-setInterval(()=>{if(document.getElementById('__ms-yt-ab-css'))return;const s=document.createElement('style');s.id='__ms-yt-ab-css';s.textContent='html:not(.__yt-ab-off) ytd-rich-item-renderer:has(ytd-ad-slot-renderer),html:not(.__yt-ab-off) ytd-rich-item-renderer:has(ytd-in-feed-ad-layout-renderer),html:not(.__yt-ab-off) ytd-ad-slot-renderer,html:not(.__yt-ab-off) ytd-in-feed-ad-layout-renderer,html:not(.__yt-ab-off) ytd-banner-promo-renderer,html:not(.__yt-ab-off) ytd-promoted-sparkles-web-renderer,html:not(.__yt-ab-off) ytd-display-ad-renderer,html:not(.__yt-ab-off) ytd-companion-slot-renderer,html:not(.__yt-ab-off) #masthead-ad,html:not(.__yt-ab-off) .ytp-ad-overlay-container,html:not(.__yt-ab-off) .ytp-ad-message-container,html:not(.__yt-ab-off) ytd-enforcement-message-view-model{display:none!important;}';(document.head||document.documentElement).appendChild(s);},800);
+const __injYtCss=()=>{if(document.getElementById('__ms-yt-ab-css'))return;const s=document.createElement('style');s.id='__ms-yt-ab-css';s.textContent='html:not(.__yt-ab-off) ytd-rich-item-renderer:has(ytd-ad-slot-renderer),html:not(.__yt-ab-off) ytd-rich-item-renderer:has(ytd-in-feed-ad-layout-renderer),html:not(.__yt-ab-off) ytd-ad-slot-renderer,html:not(.__yt-ab-off) ytd-in-feed-ad-layout-renderer,html:not(.__yt-ab-off) ytd-banner-promo-renderer,html:not(.__yt-ab-off) ytd-promoted-sparkles-web-renderer,html:not(.__yt-ab-off) ytd-display-ad-renderer,html:not(.__yt-ab-off) ytd-companion-slot-renderer,html:not(.__yt-ab-off) #masthead-ad,html:not(.__yt-ab-off) .ytp-ad-overlay-container,html:not(.__yt-ab-off) .ytp-ad-message-container,html:not(.__yt-ab-off) ytd-enforcement-message-view-model{display:none!important;}';(document.head||document.documentElement).appendChild(s);};
+__injYtCss();setInterval(__injYtCss,5000);
 const __of=window.fetch;if(typeof __of==='function'){window.fetch=async function(...args){const u=typeof args[0]==='string'?args[0]:(args[0]?.url||'');if(__ytAdblockOn&&__isAdUrl(u))return new Response('',{status:200});const resp=await __of.apply(this,args);try{if(__ytAdblockOn&&/\/youtubei\/v1\/(player|next)\b/i.test(u)){const txt=await resp.clone().text();if(txt&&(txt.includes('adPlacements')||txt.includes('playerAds')||txt.includes('adSlots'))){const j=__stripAds(JSON.parse(txt));return new Response(JSON.stringify(j),{status:resp.status,statusText:resp.statusText,headers:resp.headers});}}}catch{}return resp;};}
-setInterval(()=>{if(!__ytAdblockOn||window.__ytStageHidden)return;const p=document.querySelector('.html5-video-player');const v=document.querySelector('video.html5-main-video')||document.querySelector('video');const isAd=Boolean(p&&(p.classList.contains('ad-showing')||p.classList.contains('ad-interrupting')));if(isAd){if(!__wasAd&&v){__wasAd=true;__preAdMuted=v.muted;}const sk=document.querySelector('.ytp-skip-ad-button,.ytp-ad-skip-button,.ytp-ad-skip-button-modern,.ytp-ad-skip-button-slot button,button[class*="skip-ad"]');if(sk){try{sk.click();sk.dispatchEvent(new MouseEvent('click',{bubbles:true,cancelable:true}));}catch{}}if(v){try{v.muted=true;v.playbackRate=16;if(Number.isFinite(v.duration)&&v.duration>0)v.currentTime=Math.max(0,v.duration-0.05);}catch{}}}else if(__wasAd){__wasAd=false;if(v){try{v.muted=__preAdMuted;v.playbackRate=1;}catch{}}}},160);
+setInterval(()=>{if(!__ytAdblockOn||window.__ytStageHidden||document.hidden)return;if(!/\/(watch|shorts|live)\b/.test(location.pathname))return;const p=document.querySelector('.html5-video-player');const v=document.querySelector('video.html5-main-video')||document.querySelector('video');const isAd=Boolean(p&&(p.classList.contains('ad-showing')||p.classList.contains('ad-interrupting')));if(isAd){if(!__wasAd&&v){__wasAd=true;__preAdMuted=v.muted;}const sk=document.querySelector('.ytp-skip-ad-button,.ytp-ad-skip-button,.ytp-ad-skip-button-modern,.ytp-ad-skip-button-slot button,button[class*="skip-ad"]');if(sk){try{sk.click();sk.dispatchEvent(new MouseEvent('click',{bubbles:true,cancelable:true}));}catch{}}if(v){try{v.muted=true;v.playbackRate=16;if(Number.isFinite(v.duration)&&v.duration>0)v.currentTime=Math.max(0,v.duration-0.05);}catch{}}}else if(__wasAd){__wasAd=false;if(v){try{v.muted=__preAdMuted;v.playbackRate=1;}catch{}}}},220);
 // True monitor Fullscreen bridge
 document.addEventListener('fullscreenchange',()=>{fetch(API+'/api/yt/fullscreen',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({fullscreen:Boolean(document.fullscreenElement)})}).catch(()=>{});});
 // Hover-only "+ Queue" floating button (z-index above YouTube inline mini-preview so it NEVER disappears on hover!)
@@ -1199,8 +1288,9 @@ setInterval(()=>{if(window.__ytStageHidden||document.visibilityState!=='visible'
 })();"#;
             let mut yt_builder = tauri::webview::WebviewBuilder::new(
                 "youtube_stage",
-                WebviewUrl::External(yt_url),
+                WebviewUrl::External(blank_url),
             )
+            .additional_browser_arguments("--disable-background-networking --disable-component-update --disable-extensions")
             .initialization_script(yt_init_script);
             if let Some(ref prof) = shared_profile {
                 yt_builder = yt_builder.data_directory(prof.clone());

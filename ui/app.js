@@ -406,6 +406,16 @@
       launchBtn.onclick = (e) => handleLaunch(app.id, { forceNew: Boolean(e.ctrlKey) });
       el.heroActions.appendChild(launchBtn);
 
+      if (hubState?.launchInHub !== false) {
+        const newTabBtn = document.createElement('button');
+        newTabBtn.type = 'button';
+        newTabBtn.className = 'btn btn-secondary';
+        newTabBtn.textContent = '+ Tab';
+        newTabBtn.title = lang === 'ru' ? 'Открыть ещё одну вкладку этого сервиса' : 'Open another tab of this service';
+        newTabBtn.onclick = () => handleLaunch(app.id, { forceNew: true });
+        el.heroActions.appendChild(newTabBtn);
+      }
+
       const updBtn = document.createElement('button');
       updBtn.type = 'button';
       updBtn.className = app.updateAvailable ? 'btn btn-update-ready' : 'btn btn-secondary';
@@ -477,6 +487,8 @@
     foot.appendChild(ver);
 
     if (app.installed) {
+      const btnWrap = document.createElement('div');
+      btnWrap.className = 'card-btn-row';
       const quickBtn = document.createElement('button');
       quickBtn.type = 'button';
       quickBtn.className = app.updateAvailable ? 'btn btn-update-ready btn-sm' : 'btn btn-primary btn-sm';
@@ -486,7 +498,21 @@
         if (app.updateAvailable) handleInstallOrUpdate(app.id);
         else handleLaunch(app.id, { forceNew: Boolean(e.ctrlKey) });
       };
-      foot.appendChild(quickBtn);
+      btnWrap.appendChild(quickBtn);
+
+      if (!app.updateAvailable && hubState?.launchInHub !== false) {
+        const dupCardBtn = document.createElement('button');
+        dupCardBtn.type = 'button';
+        dupCardBtn.className = 'btn btn-secondary btn-sm btn-plus-tab';
+        dupCardBtn.textContent = '+';
+        dupCardBtn.title = lang === 'ru' ? 'Открыть в новой вкладке' : 'Open in new tab';
+        dupCardBtn.onclick = (e) => {
+          e.stopPropagation();
+          handleLaunch(app.id, { forceNew: true });
+        };
+        btnWrap.appendChild(dupCardBtn);
+      }
+      foot.appendChild(btnWrap);
     }
 
     card.append(top, title, desc, foot);
@@ -603,6 +629,16 @@
       title.className = 'tab-title';
       title.textContent = tab.title;
 
+      const dupBtn = document.createElement('button');
+      dupBtn.type = 'button';
+      dupBtn.className = 'tab-dup-btn';
+      dupBtn.textContent = '+';
+      dupBtn.title = lang === 'ru' ? 'Открыть ещё одну вкладку этого сервиса' : 'Open another tab of this service';
+      dupBtn.onclick = (e) => {
+        e.stopPropagation();
+        handleLaunch(tab.appId, { forceNew: true });
+      };
+
       const closeBtn = document.createElement('button');
       closeBtn.type = 'button';
       closeBtn.className = 'tab-close-btn';
@@ -621,7 +657,7 @@
         }
       };
 
-      btn.append(icoEl, title, closeBtn);
+      btn.append(icoEl, title, dupBtn, closeBtn);
       el.openTabsList.appendChild(btn);
     }
   }
@@ -631,11 +667,13 @@
     const nextTab = openTabs.find((t) => t.id === tabId);
     const targetId = nextTab ? nextTab.id : 'hub';
 
-    if (prevTab && prevTab.appId === 'tiktok-scroller' && (!nextTab || nextTab.appId !== 'tiktok-scroller')) {
-      invoke('tiktok_stage_hide').catch(() => {});
-    }
-    if (prevTab && prevTab.appId === 'youtube-pip' && (!nextTab || nextTab.appId !== 'youtube-pip')) {
-      invoke('youtube_stage_hide').catch(() => {});
+    if (prevTab && prevTab.id !== targetId) {
+      if (prevTab.appId === 'tiktok-scroller') {
+        invoke('tiktok_stage_hide').catch(() => {});
+      }
+      if (prevTab.appId === 'youtube-pip') {
+        invoke('youtube_stage_hide').catch(() => {});
+      }
     }
 
     activeTabId = targetId;
@@ -672,6 +710,8 @@
       }
     }
     tabSeq += 1;
+    const sameAppCount = openTabs.filter((t) => t.appId === appId).length;
+    const displayTitle = sameAppCount > 0 ? `${title} #${sameAppCount + 1}` : title;
     const id = `tab_${tabSeq}`;
     const iframe = document.createElement('iframe');
     iframe.className = 'app-tab-frame';
@@ -680,7 +720,7 @@
     iframe.hidden = true;
     el.tabsViewport?.appendChild(iframe);
 
-    openTabs.push({ id, appId, title, url, iframe });
+    openTabs.push({ id, appId, title: displayTitle, url, iframe });
     activateTab(id);
   }
 
@@ -688,10 +728,11 @@
     const idx = openTabs.findIndex((t) => t.id === tabId);
     if (idx === -1) return;
     const [tab] = openTabs.splice(idx, 1);
+    const hasMoreOfSame = openTabs.some((t) => t.appId === tab.appId);
     if (tab.appId === 'tiktok-scroller') {
-      invoke('tiktok_stage_hide').catch(() => {});
+      invoke(hasMoreOfSame ? 'tiktok_stage_hide' : 'tiktok_stage_unload').catch(() => {});
     } else if (tab.appId === 'youtube-pip') {
-      invoke('youtube_stage_hide').catch(() => {});
+      invoke(hasMoreOfSame ? 'youtube_stage_hide' : 'youtube_stage_unload').catch(() => {});
     }
     try {
       tab.iframe.src = 'about:blank';

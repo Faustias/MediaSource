@@ -235,11 +235,11 @@ html, body {
   white-space: nowrap;
 }
 
+.tab-dup-btn,
 .tab-close-btn {
   width: 18px;
   height: 18px;
-  margin-left: 2px;
-  margin-right: -4px;
+  margin-left: 1px;
   border: none;
   border-radius: 5px;
   background: transparent;
@@ -250,12 +250,41 @@ html, body {
   place-items: center;
   cursor: pointer;
   flex-shrink: 0;
-  transition: background 0.12s, color 0.12s;
+  transition: background 0.12s, color 0.12s, opacity 0.12s;
 }
 
+.tab-dup-btn {
+  font-size: 13px;
+  font-weight: 700;
+  opacity: 0.45;
+}
+
+.browser-tab:hover .tab-dup-btn,
+.browser-tab.active .tab-dup-btn {
+  opacity: 0.9;
+}
+
+.tab-close-btn {
+  margin-right: -4px;
+}
+
+.tab-dup-btn:hover,
 .tab-close-btn:hover {
   background: rgba(255, 255, 255, 0.14);
   color: #fff;
+}
+
+.card-btn-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.btn-plus-tab {
+  min-width: 28px;
+  padding-left: 7px !important;
+  padding-right: 7px !important;
+  font-weight: 800;
 }
 
 .tab-new-btn {
