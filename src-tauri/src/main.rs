@@ -958,6 +958,9 @@ async fn youtube_stage_show(
     w: f64,
     h: f64,
 ) -> Result<(), String> {
+    if YT_BORDERLESS_FS.load(std::sync::atomic::Ordering::SeqCst) {
+        return Ok(());
+    }
     if let Some(yt) = window.get_webview("youtube_stage") {
         let _ = yt.set_position(tauri::LogicalPosition::new(x, y + 38.0));
         let _ = yt.set_size(tauri::LogicalSize::new(w.max(200.0), h.max(200.0)));
@@ -978,25 +981,30 @@ async fn youtube_stage_hide(window: tauri::Window) -> Result<(), String> {
 
 use std::sync::Mutex;
 
-static SAVED_FS_BOUNDS: Mutex<Option<(i32, i32, u32, u32)>> = Mutex::new(None);
+static SAVED_FS_BOUNDS: Mutex<Option<(bool, i32, i32, u32, u32)>> = Mutex::new(None);
 static YT_BORDERLESS_FS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 #[tauri::command]
 async fn youtube_stage_fullscreen(window: tauri::Window, enabled: bool) -> Result<(), String> {
-    // Use Borderless Windowed Fullscreen (instead of DWM Exclusive set_fullscreen) so WebView2 NEVER freezes!
+    // Use Borderless Windowed Fullscreen (instead of DWM Exclusive set_fullscreen) so WebView2 NEVER freezes
+    // and never set always_on_top so the user can freely minimize / Alt+Tab / Win+D!
     YT_BORDERLESS_FS.store(enabled, std::sync::atomic::Ordering::SeqCst);
     if enabled {
+        let was_max = window.is_maximized().unwrap_or(false);
         if let (Ok(pos), Ok(size)) = (window.outer_position(), window.outer_size()) {
             if let Ok(mut g) = SAVED_FS_BOUNDS.lock() {
                 if g.is_none() {
-                    *g = Some((pos.x, pos.y, size.width, size.height));
+                    *g = Some((was_max, pos.x, pos.y, size.width, size.height));
                 }
             }
         }
+        if was_max {
+            let _ = window.unmaximize();
+        }
+        let _ = window.set_always_on_top(false);
         if let Ok(Some(mon)) = window.current_monitor() {
             let mp = *mon.position();
             let ms = *mon.size();
-            let _ = window.set_always_on_top(true);
             let _ = window.set_position(tauri::PhysicalPosition::new(mp.x, mp.y));
             let _ = window.set_size(tauri::PhysicalSize::new(ms.width, ms.height));
             if let Some(yt) = window.get_webview("youtube_stage") {
@@ -1008,9 +1016,13 @@ async fn youtube_stage_fullscreen(window: tauri::Window, enabled: bool) -> Resul
     } else {
         let _ = window.set_always_on_top(false);
         if let Ok(mut g) = SAVED_FS_BOUNDS.lock() {
-            if let Some((x, y, w, h)) = g.take() {
-                let _ = window.set_position(tauri::PhysicalPosition::new(x, y));
-                let _ = window.set_size(tauri::PhysicalSize::new(w, h));
+            if let Some((was_max, x, y, w, h)) = g.take() {
+                if was_max {
+                    let _ = window.maximize();
+                } else {
+                    let _ = window.set_position(tauri::PhysicalPosition::new(x, y));
+                    let _ = window.set_size(tauri::PhysicalSize::new(w, h));
+                }
             }
         }
     }
@@ -1206,7 +1218,7 @@ setInterval(()=>{if(window.__ytStageHidden||document.visibilityState!=='visible'
             window.on_window_event(move |ev| {
                 if let tauri::WindowEvent::Resized(size) = ev {
                     let _ = ui_resize.set_size(*size);
-                    if YT_BORDERLESS_FS.load(std::sync::atomic::Ordering::SeqCst) {
+                    if size.width > 0 && size.height > 0 && YT_BORDERLESS_FS.load(std::sync::atomic::Ordering::SeqCst) {
                         if let Some(yt) = win_resize.get_webview("youtube_stage") {
                             let _ = yt.set_position(tauri::PhysicalPosition::new(0, 0));
                             let _ = yt.set_size(*size);

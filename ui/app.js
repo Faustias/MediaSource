@@ -763,15 +763,20 @@
     if (!d || typeof d.cmd !== 'string') return;
     const activeTab = openTabs.find((t) => t.id === activeTabId);
     const cmd = d.cmd;
+    const numParam = (val, fallback) => {
+      if (val === null || val === '') return fallback;
+      const n = Number(val);
+      return Number.isFinite(n) ? n : fallback;
+    };
     if (d.type === 'tt-hub-ctrl') {
       if (cmd.startsWith('tiktok-show')) {
         if (!activeTab || activeTab.appId !== 'tiktok-scroller') return;
         const q = new URLSearchParams(cmd.split('?')[1] || '');
         invoke('tiktok_stage_show', {
-          x: Number(q.get('x')) || 340,
-          y: Number(q.get('y')) || 90,
-          w: Number(q.get('w')) || 700,
-          h: Number(q.get('h')) || 580,
+          x: numParam(q.get('x'), 340),
+          y: numParam(q.get('y'), 90),
+          w: numParam(q.get('w'), 700),
+          h: numParam(q.get('h'), 580),
         }).catch(() => {});
       } else if (cmd.startsWith('tiktok-hide')) {
         invoke('tiktok_stage_hide').catch(() => {});
@@ -783,10 +788,10 @@
         if (!activeTab || activeTab.appId !== 'youtube-pip') return;
         const q = new URLSearchParams(cmd.split('?')[1] || '');
         invoke('youtube_stage_show', {
-          x: Number(q.get('x')) || 320,
-          y: Number(q.get('y')) || 50,
-          w: Number(q.get('w')) || 840,
-          h: Number(q.get('h')) || 640,
+          x: numParam(q.get('x'), 320),
+          y: numParam(q.get('y'), 50),
+          w: numParam(q.get('w'), 840),
+          h: numParam(q.get('h'), 640),
         }).catch(() => {});
       } else if (cmd.startsWith('youtube-hide')) {
         invoke('youtube_stage_hide').catch(() => {});
