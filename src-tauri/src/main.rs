@@ -1064,7 +1064,7 @@ async fn youtube_stage_show(
     for i in 0..MAX_YT_SLOTS {
         if i != idx {
             if let Some(other) = window.get_webview(&format!("youtube_stage_{}", i)) {
-                let _ = other.eval("window.__ytStageHidden=true;");
+                let _ = other.eval("window.__ytStageHidden=true;document.querySelectorAll('video').forEach(v=>{try{v.pause();}catch{}});");
                 let _ = other.hide();
             }
         }
@@ -1100,7 +1100,7 @@ async fn youtube_stage_hide(window: tauri::Window, slot: Option<usize>) -> Resul
     };
     for i in range {
         if let Some(yt) = window.get_webview(&format!("youtube_stage_{}", i)) {
-            let _ = yt.eval("window.__ytStageHidden=true;");
+            let _ = yt.eval("window.__ytStageHidden=true;document.querySelectorAll('video').forEach(v=>{try{v.pause();}catch{}});");
             let _ = yt.hide();
         }
     }
@@ -1115,7 +1115,7 @@ async fn youtube_stage_unload(window: tauri::Window, slot: Option<usize>) -> Res
         YT_BORDERLESS_FS.store(false, std::sync::atomic::Ordering::SeqCst);
     }
     if let Some(yt) = window.get_webview(&format!("youtube_stage_{}", idx)) {
-        let _ = yt.eval("window.__ytStageHidden=true;document.querySelectorAll('video').forEach(v=>{try{v.pause();}catch{}});");
+        let _ = yt.eval("window.__ytStageHidden=true;document.querySelectorAll('video').forEach(v=>{try{v.pause();v.muted=true;v.removeAttribute('src');v.load();}catch{}});");
         let _ = yt.hide();
         if let Ok(u) = "about:blank".parse() {
             let _ = yt.navigate(u);
