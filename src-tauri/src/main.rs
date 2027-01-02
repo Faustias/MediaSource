@@ -1208,11 +1208,12 @@ fn main() {
                     prof
                 });
 
+            const WV_ARGS: &str = "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection --disable-background-networking --disable-component-update --disable-extensions";
             let mut ui_builder = tauri::webview::WebviewBuilder::new(
                 "main_ui",
                 WebviewUrl::App("index.html".into()),
             )
-            .additional_browser_arguments("--disable-background-networking --disable-component-update --disable-extensions");
+            .additional_browser_args(WV_ARGS);
             if let Some(ref prof) = shared_profile {
                 ui_builder = ui_builder.data_directory(prof.clone());
             }
@@ -1245,7 +1246,7 @@ setInterval(()=>{if(window.__ttStageHidden||document.visibilityState!=='visible'
                 "tiktok_stage",
                 WebviewUrl::External(blank_url.clone()),
             )
-            .additional_browser_arguments("--disable-background-networking --disable-component-update --disable-extensions")
+            .additional_browser_args(WV_ARGS)
             .initialization_script(tt_init_script);
             if let Some(ref prof) = shared_profile {
                 tt_builder = tt_builder.data_directory(prof.clone());
@@ -1290,7 +1291,7 @@ setInterval(()=>{if(window.__ytStageHidden||document.visibilityState!=='visible'
                 "youtube_stage",
                 WebviewUrl::External(blank_url),
             )
-            .additional_browser_arguments("--disable-background-networking --disable-component-update --disable-extensions")
+            .additional_browser_args(WV_ARGS)
             .initialization_script(yt_init_script);
             if let Some(ref prof) = shared_profile {
                 yt_builder = yt_builder.data_directory(prof.clone());
